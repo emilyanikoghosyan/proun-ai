@@ -125,7 +125,11 @@ export function updateEngine(engine: ProunEngine, dt: number) {
     for (let i = 0; i < 4; i++) {
       const orb = slot.player.orbs[i];
       const fill = slot.tanks[i] / MAXTANK;
-      const wRot = (0.85 + i * 0.13) * (1.15 - 0.8 * fill);
+      // Dynamic tempo modulation for energy figures ("С ускорением музыкального ритма фигуры энергий ведут себя ускоряясь/замедляясь")
+      const isBoosting = (slot.boostTimer && slot.boostTimer > 0);
+      const breathFactor = 1.0 + 0.38 * Math.cos(t * 0.35 + slot.num * 0.8);
+      const tempoFactor = (isBoosting ? 1.75 : (0.75 + (speed / MAX_SPEED) * 0.95)) * breathFactor;
+      const wRot = (0.85 + i * 0.13) * (1.15 - 0.8 * fill) * tempoFactor;
       orb.phase += wRot * dt;
       if (orb.phase > Math.PI * 2) {
         orb.phase -= Math.PI * 2;
@@ -519,10 +523,21 @@ export function updateEngine(engine: ProunEngine, dt: number) {
     }
   }
 
-  // Audible mechs
+  // Calculate acoustic audibility o._hear for all nearby mechs from closest active player slot
+  for (const o of engine.nearbyCache) {
+    let minDist = Infinity;
+    for (const slot of activeSlots) {
+      if (!slot.player) continue;
+      const d = Math.hypot(o.x - slot.player.x, o.y - slot.player.y);
+      if (d < minDist) minDist = d;
+    }
+    o._hear = Math.max(0, 1 - minDist / (o.R * 1.5));
+  }
+
+  // Audible mechs (v1 Messiaen rhythmic wheel objects)
   const audible = engine.nearbyCache.filter(o => o._hear > 0.04)
                              .sort((a, b) => b._hear - a._hear)
-                             .slice(0, 3);
+                             .slice(0, 5);
   for (const o of audible)
     for (const ring of o.rings) engine.scheduleRing(o, ring, T);
 

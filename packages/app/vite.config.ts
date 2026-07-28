@@ -1,22 +1,10 @@
+import './src/polyfill-crypto.js';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 import dc from 'node:diagnostics_channel';
 import { createRequire } from 'node:module';
-import crypto from 'node:crypto';
-
-try {
-  if (!('crypto' in globalThis)) {
-    Object.defineProperty(globalThis, 'crypto', {
-      value: crypto.webcrypto || crypto,
-      configurable: true,
-      writable: true,
-    });
-  }
-} catch (e) {
-  // Ignore if already getter
-}
 
 if (dc && typeof (dc as any).tracingChannel !== 'function') {
   (dc as any).tracingChannel = () => ({
@@ -46,6 +34,9 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      workbox: {
+        mode: 'development',
+      },
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'proun.svg'],
       manifest: {
         name: 'ПРОУН: Заводная орнитология',

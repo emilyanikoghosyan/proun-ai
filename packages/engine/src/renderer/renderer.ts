@@ -743,11 +743,68 @@ export class Renderer {
         ctx.globalAlpha = 1;
       }
 
-      // Four energies
+      // Four energies (with Orbit Sequencer Mode when energy tanks have 3+ units)
       for (let i = 0; i < 4; i++) {
         const orb = p.orbs[i];
         const x = p.x + orb.ox, y = p.y + orb.oy;
+        const fillFrac = sTanks[i] / 16;
         const s = (9 + sTanks[i] * 0.5) * (1 + orb.score * 0.4);
+
+        // --- Sequencer Mode Orbit Ring & Racing Step Nodes ("У энергий может быть режим когда их много на орбите и они по очереди загораются, как секвенсор") ---
+        if (sTanks[i] >= 3) {
+          const orbitR = 38 + fillFrac * 16;
+          const numSeqNodes = Math.min(16, 4 + sTanks[i] * 2);
+          const activeSeqIdx = (slot._seqStep || 0) % numSeqNodes;
+
+          // Draw delicate translucent orbit ring line
+          ctx.strokeStyle = ENERGY_COLOR[i];
+          ctx.lineWidth = 1.2;
+          ctx.globalAlpha = 0.25 + fillFrac * 0.3;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, orbitR, 0, TAU);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1.0;
+
+          // Render sequential racing nodes around orbit
+          for (let n = 0; n < numSeqNodes; n++) {
+            const nodeAng = (n / numSeqNodes) * TAU + orb.phase + i * (Math.PI / 2);
+            const nx = p.x + Math.cos(nodeAng) * orbitR;
+            const ny = p.y + Math.sin(nodeAng) * orbitR;
+            const isIgnited = n === activeSeqIdx;
+
+            ctx.save();
+            ctx.translate(nx, ny);
+            if (isIgnited) {
+              // Active ignited sequencer node: bright core & glowing burst ring
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath();
+              ctx.arc(0, 0, 3.5 + fillFrac * 1.5, 0, TAU);
+              ctx.fill();
+
+              ctx.strokeStyle = ENERGY_COLOR[i];
+              ctx.lineWidth = 2.0;
+              ctx.globalAlpha = 0.85;
+              ctx.beginPath();
+              ctx.arc(0, 0, 7.5 + fillFrac * 3.5, 0, TAU);
+              ctx.stroke();
+
+              ctx.globalAlpha = 0.35;
+              ctx.beginPath();
+              ctx.arc(0, 0, 13.0 + fillFrac * 4.0, 0, TAU);
+              ctx.stroke();
+            } else {
+              // Passive sequencer bead
+              ctx.fillStyle = ENERGY_COLOR[i];
+              ctx.globalAlpha = 0.35 + (n / numSeqNodes) * 0.25;
+              ctx.beginPath();
+              ctx.arc(0, 0, 1.8, 0, TAU);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+        }
 
         // Cartoon Squash & Stretch calculation based on orb motion velocity
         const tr = orb.trail;

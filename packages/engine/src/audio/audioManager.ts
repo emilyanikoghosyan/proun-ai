@@ -447,6 +447,30 @@ export class AudioManager {
 
     const isAnyCoop = activeSlots.length > 1;
 
+    // 32-step polyrhythmic scale matrices per player slot (Red, Black, Gold, Blue)
+    const scaleMatrices: Record<number, { degrees: number[]; octaves: number[]; accents: number[] }> = {
+      1: { // Red (Energy 0 - Suprematist Red)
+        degrees: [0, 2, 4, 7, 0, 5, 9, 12,  2, 4, 7, 11, 4, 7, 12, 14,  0, 3, 5, 8, 3, 7, 10, 12,  5, 7, 12, 15, 7, 10, 14, 12],
+        octaves: [2, 3, 2, 4, 3, 2, 4, 5,  2, 3, 4, 3, 2, 4, 3, 5,  2, 3, 2, 4, 3, 3, 4, 5,  3, 4, 3, 5, 4, 3, 4, 5],
+        accents: [1, 0, 0, 1, 0, 1, 0, 1,  0, 1, 0, 1, 1, 0, 1, 0,  1, 0, 0, 1, 0, 1, 0, 1,  1, 1, 0, 1, 0, 1, 1, 0]
+      },
+      2: { // Black (Energy 1 - Suprematist Black)
+        degrees: [0, 5, 2, 7, 0, 9, 5, 12,  0, 4, 7, 11, 2, 5, 9, 14,  0, 7, 4, 9, 2, 11, 7, 12,  0, 5, 9, 12, 4, 7, 11, 14],
+        octaves: [2, 3, 3, 4, 2, 4, 3, 5,  2, 3, 4, 4, 3, 4, 5, 5,  2, 3, 4, 3, 3, 4, 4, 5,  3, 4, 4, 5, 4, 5, 5, 6],
+        accents: [1, 0, 1, 0, 1, 0, 1, 1,  0, 1, 0, 1, 0, 1, 1, 0,  1, 0, 1, 0, 1, 0, 1, 1,  1, 0, 1, 1, 0, 1, 0, 1]
+      },
+      3: { // Gold (Energy 2 - Suprematist Gold)
+        degrees: [0, 4, 7, 11, 14, 11, 7, 4,  2, 5, 9, 12, 16, 12, 9, 5,  0, 3, 7, 10, 14, 10, 7, 3,  2, 7, 11, 14, 17, 14, 11, 7],
+        octaves: [3, 3, 4, 4, 5, 4, 4, 3,  3, 4, 4, 5, 5, 5, 4, 4,  3, 3, 4, 4, 5, 4, 4, 3,  4, 4, 5, 5, 6, 5, 5, 4],
+        accents: [1, 0, 0, 1, 1, 0, 0, 1,  0, 1, 1, 0, 1, 0, 1, 0,  1, 0, 0, 1, 1, 0, 0, 1,  1, 1, 0, 1, 1, 0, 1, 0]
+      },
+      4: { // Blue (Energy 3 - Suprematist Blue)
+        degrees: [0, 2, 5, 7, 9, 12, 14, 16,  5, 7, 9, 12, 14, 16, 19, 16,  0, 4, 7, 9, 12, 14, 17, 14,  2, 5, 9, 12, 16, 14, 12, 7],
+        octaves: [2, 3, 3, 4, 4, 5, 5, 6,  3, 4, 4, 5, 5, 6, 6, 5,  2, 3, 4, 4, 5, 5, 6, 5,  3, 4, 5, 5, 6, 5, 4, 3],
+        accents: [0, 1, 0, 1, 0, 1, 1, 0,  1, 0, 1, 0, 1, 1, 0, 1,  0, 1, 0, 1, 0, 1, 1, 0,  1, 0, 1, 1, 1, 0, 1, 0]
+      }
+    };
+
     for (const slot of activeSlots) {
       const speed = Math.hypot(slot.player?.vx || 0, slot.player?.vy || 0);
       const isBoosting = slot.boostTimer > 0;
@@ -454,62 +478,71 @@ export class AudioManager {
 
       // Pulse interval: modulated by breathing rhythm ("замедляясь и ускоряясь")
       const breathFactor = 1.0 + 0.38 * Math.cos(t * 0.35 + slot.num * 0.8);
-      const baseStep = isMoving ? (isBoosting ? 0.09 : Math.max(0.11, 0.26 - (speed / 520) * 0.15)) : 0.45;
-      const stepDur = Math.max(0.08, baseStep * breathFactor);
+      const baseStep = isMoving ? (isBoosting ? 0.08 : Math.max(0.10, 0.24 - (speed / 520) * 0.14)) : 0.42;
+      const stepDur = Math.max(0.07, baseStep * breathFactor);
 
       if (!slot._audioNextStep) slot._audioNextStep = t + 0.05 * slot.num;
 
       if (t >= slot._audioNextStep) {
         slot._audioNextStep = t + stepDur;
-        slot._audioStepIdx = ((slot._audioStepIdx || 0) + 1) % 8;
+        // Expanded to 32-step polyrhythmic cycle!
+        slot._audioStepIdx = ((slot._audioStepIdx || 0) + 1) % 32;
+        slot._seqStep = slot._audioStepIdx; // Sequencer active step for orbit renderer
         const step = slot._audioStepIdx;
 
-        const baseEnergy = (slot.num - 1) % 4;
-        const rootDegs = [0, 2, 4, 5, 7, 9, 11, 12];
-        const octaves = isMoving ? [2, 3, 3, 4, 3, 4, 3, 5] : [2, 2, 3, 2, 3, 2, 3, 2];
-        const freq = modeFreq(baseEnergy, rootDegs[step % rootDegs.length], octaves[step % octaves.length]);
+        const pNum = ((slot.num - 1) % 4) + 1;
+        const matrix = scaleMatrices[pNum] || scaleMatrices[1];
+        const deg = matrix.degrees[step % 32];
+        const oct = isMoving ? matrix.octaves[step % 32] : (matrix.octaves[step % 32] - 1);
+        const isAccent = matrix.accents[step % 32] === 1;
 
-        const gain = isBoosting ? 0.09 : (0.025 + Math.min(speed / 520, 1.0) * 0.045);
+        const baseEnergy = (slot.num - 1) % 4;
+        const freq = modeFreq(baseEnergy, deg, Math.max(2, oct));
+
+        const gain = isBoosting ? 0.095 : (0.025 + Math.min(speed / 520, 1.0) * 0.045);
 
         if (isMoving) {
-          // Dynamic experimental active rhythm per player slot!
-          if (slot.num === 1) {
-            // Player 1 (Red): Resonant FM sub-bass pulse + glissando
+          // Dynamic active 32-step rhythm per player slot!
+          if (pNum === 1) {
+            // Player 1 (Red): Resonant FM sub-bass pulse + glissando & bird accents
             this.voice({
               f: freq * 0.75,
               when: this.ac.currentTime,
-              dur: isBoosting ? 0.22 : 0.14,
+              dur: isBoosting ? 0.22 : (isAccent ? 0.18 : 0.12),
               e: 0,
-              g: gain * 1.3,
-              gliss: isBoosting ? 4 : -2,
-              vib: 0.5,
+              g: gain * (isAccent ? 1.4 : 1.1),
+              gliss: isBoosting ? 4 : (isAccent ? 2 : -2),
+              vib: isAccent ? 0.8 : 0.4,
               send: 0.2
             });
-          } else if (slot.num === 2) {
-            // Player 2 (Black): Metallic percussive click + bird burst accent on accents
-            this.click(freq * 1.8, this.ac.currentTime, gain * 1.4);
-            if (step === 0 || step === 4) {
-              this.birdBurst(freq * 1.2, this.ac.currentTime + 0.02, gain * 0.8);
+            if (step === 0 || step === 16) {
+              this.birdBurst(freq * 1.5, this.ac.currentTime + 0.03, gain * 0.9);
             }
-          } else if (slot.num === 3) {
+          } else if (pNum === 2) {
+            // Player 2 (Black): Metallic percussive click + bird burst on accents
+            this.click(freq * 1.8, this.ac.currentTime, gain * (isAccent ? 1.5 : 1.1));
+            if (isAccent || step % 8 === 0) {
+              this.birdBurst(freq * 1.2, this.ac.currentTime + 0.02, gain * 0.85);
+            }
+          } else if (pNum === 3) {
             // Player 3 (Gold): Shimmering FM bell & harmonic overtone chime
-            this.bell(freq * 1.25, this.ac.currentTime, gain * 1.1, isBoosting ? 0.5 : 0.25);
+            this.bell(freq * 1.25, this.ac.currentTime, gain * (isAccent ? 1.3 : 1.0), isBoosting ? 0.5 : (isAccent ? 0.38 : 0.22));
           } else {
             // Player 4 (Blue): Plucked liquid synth & noise chirp
-            this.pluck(freq, this.ac.currentTime, gain * 1.2);
+            this.pluck(freq, this.ac.currentTime, gain * (isAccent ? 1.3 : 1.0));
             if (step % 2 === 1) {
-              this.chirp(3, step / 8);
+              this.chirp(3, step / 32);
             }
           }
         } else {
-          // Calm, breathing, non-intrusive ambient idle rhythm
-          if (step === 0 || step === 4) {
-            const idleGain = 0.014;
-            if (slot.num === 1) {
+          // Calm, breathing, non-intrusive ambient idle rhythm on 16/32 steps
+          if (step % 8 === 0) {
+            const idleGain = 0.015;
+            if (pNum === 1) {
               this.pluck(freq * 0.5, this.ac.currentTime, idleGain);
-            } else if (slot.num === 2) {
+            } else if (pNum === 2) {
               this.click(freq * 0.8, this.ac.currentTime, idleGain * 0.8);
-            } else if (slot.num === 3) {
+            } else if (pNum === 3) {
               this.bell(freq, this.ac.currentTime, idleGain * 0.9, 0.3);
             } else {
               this.chirp(baseEnergy, 0.2);
@@ -518,9 +551,9 @@ export class AudioManager {
         }
 
         // Tether Fusion Harmonic Chord (when 2+ players are connected)
-        if (isAnyCoop && step === 0) {
+        if (isAnyCoop && step % 16 === 0) {
           const fusionFreq = modeFreq(0, 7, 3);
-          this.bell(fusionFreq, this.ac.currentTime + 0.05, 0.015, 0.6);
+          this.bell(fusionFreq, this.ac.currentTime + 0.05, 0.018, 0.6);
         }
       }
     }
