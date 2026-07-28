@@ -6,12 +6,10 @@ import { updateEngine } from '../physics/update';
 import { AudioManager } from '../audio/audioManager';
 import { modeFreq } from '../audio/utils';
 import { Renderer } from '../renderer/renderer';
-import { Mech, Voice, PlayerSlot } from '../world/types';
+import { Mech, Voice, PlayerSlot, Shockwave, NetPlayer, FlyingBead } from '../world/types';
 import { MAXTANK, SPAWN, SINGLE_BOOST_DUR, RHYTHM_BOOST_DUR, RHYTHM_TOLERANCE } from '../physics/constants';
 import { OCT } from '../world/constants';
 import { levelRegistry, LevelConfig } from '../levels';
-
-
 
 export interface EngineConfig {
   canvas: HTMLCanvasElement;
@@ -19,8 +17,6 @@ export interface EngineConfig {
 }
 
 const TAU = Math.PI * 2;
-
-import { Shockwave, NetPlayer } from '../world/types';
 
 declare global {
   interface Window {
@@ -94,6 +90,7 @@ export class ProunEngine {
   comboFlash = 0;
   coopTandem = false;
   coopBeam = false;
+  flyingBeads: FlyingBead[] = [];
   slots: PlayerSlot[] = [];
   roomPin = 'SLOT-1';
   controllerConnected = false;
@@ -328,7 +325,7 @@ export class ProunEngine {
           now / 1000, this.audio.clockNow(), this.player, this.fx,
           this.world.chunks, this.world.farChunks, this.dominant,
           this.tanks, this.collectFlash, this.world.seed, this.particleFrac,
-          this.shockwaves, this.netPlayers, this.slots
+          this.shockwaves, this.netPlayers, this.slots, this.flyingBeads
         );
         return;
       }
@@ -339,7 +336,7 @@ export class ProunEngine {
         now / 1000, this.audio.clockNow(), this.player, this.fx,
         this.world.chunks, this.world.farChunks, this.dominant,
         this.tanks, this.collectFlash, this.world.seed, this.particleFrac,
-        this.shockwaves, this.netPlayers, this.slots
+        this.shockwaves, this.netPlayers, this.slots, this.flyingBeads
       );
     } catch (err: any) {
       console.error('[PROUN ENGINE RUNTIME ERROR]', err);

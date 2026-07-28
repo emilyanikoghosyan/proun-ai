@@ -76,15 +76,31 @@ export function ringPos(ring: Voice, T: number): number {
 }
 
 export function spawnPart(o: Mech): Particle {
-  const ring = o.rings[(Math.random() * o.rings.length) | 0];
+  const ring = o.rings && o.rings.length > 0 ? o.rings[(Math.random() * o.rings.length) | 0] : null;
+  const r = ring?.r || (o.coreSize || 30);
   const a = Math.random() * Math.PI * 2;
   const sp = 8 + Math.random() * 14;
+  
+  let shapeKind: 'circle' | 'rect' | 'bar' | 'ring' | 'suprematist' = 'circle';
+  if (o.archetype === 'proun') {
+    const kinds: Array<'rect' | 'bar' | 'suprematist'> = ['rect', 'bar', 'suprematist'];
+    shapeKind = kinds[Math.floor(Math.random() * kinds.length)];
+  } else {
+    const kinds: Array<'circle' | 'ring' | 'bar'> = ['circle', 'ring', 'bar'];
+    shapeKind = kinds[Math.floor(Math.random() * kinds.length)];
+  }
+
   return {
-    x: o.x + Math.cos(a) * (ring.r || 0),
-    y: o.y + Math.sin(a) * (ring.r || 0),
-    vx: -Math.sin(a) * sp * (ring.dir || 1),
-    vy:  Math.cos(a) * sp * (ring.dir || 1),
-    life: 4 + Math.random() * 7
+    x: o.x + Math.cos(a) * r,
+    y: o.y + Math.sin(a) * r,
+    vx: -Math.sin(a) * sp * (ring?.dir || 1),
+    vy:  Math.cos(a) * sp * (ring?.dir || 1),
+    life: 5 + Math.random() * 6,
+    shapeKind,
+    size: 4.5 + Math.random() * 5.5,
+    rot: Math.random() * Math.PI * 2,
+    rotSpeed: (Math.random() - 0.5) * 2.5,
+    value: 3
   };
 }
 
@@ -241,7 +257,7 @@ export function makeMech(rnd: () => number, x: number, y: number): Mech {
   if (rnd() < 0.45) makeProun(o, rnd); else makeOrbital(o, rnd);
   o.orbitR = o.outerR * 0.8;
   o.R = o.outerR + 170 + rnd() * 70;
-  o.partN = Math.min(80, Math.round((24 + rnd() * 28) * (0.8 + scale * 0.5)));
+  o.partN = Math.min(14, Math.round((6 + rnd() * 6) * (0.8 + scale * 0.5)));
   for (let p = 0; p < o.partN; p++) o.parts.push(spawnPart(o));
   return o;
 }

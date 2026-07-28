@@ -45,6 +45,24 @@ export interface Particle {
   vx: number;
   vy: number;
   life: number;
+  shapeKind?: 'circle' | 'rect' | 'bar' | 'ring' | 'suprematist';
+  size?: number;
+  rot?: number;
+  rotSpeed?: number;
+  value?: number;
+}
+
+export interface FlyingBead {
+  energy: number;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  targetSlotNum: number;
+  progress: number;
+  duration: number;
+  shapeKind?: string;
+  size?: number;
 }
 
 export interface Frame {
@@ -84,6 +102,8 @@ export interface Mech {
   swirlBoost?: number;
   swirlTimer?: number;
   partN?: number;
+  isOrbitMerged?: boolean;
+  mergedTanks?: number[];
 }
 
 export interface Shockwave {
@@ -125,6 +145,9 @@ export interface PlayerSlot {
   boostTimer: number;
   magnetTimer: number;
   coopBlend?: number;
+  isOrbitMerged?: boolean;
+  mergedPartnerId?: string;
+  mergedMech?: any;
 }
 
 export interface Decor {

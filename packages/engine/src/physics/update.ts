@@ -433,20 +433,111 @@ export function updateEngine(engine: ProunEngine, dt: number) {
               }
             }
 
-            // Energy sharing
-            for (let k = 0; k < 4; k++) {
-              if (s1.tanks[k] > s2.tanks[k] && s2.tanks[k] < MAXTANK) {
-                const delta = Math.min(s1.tanks[k] - s2.tanks[k], 1.8 * dt);
-                s2.tanks[k] += delta;
-              } else if (s2.tanks[k] > s1.tanks[k] && s1.tanks[k] < MAXTANK) {
-                const delta = Math.min(s2.tanks[k] - s1.tanks[k], 1.8 * dt);
-                s1.tanks[k] += delta;
+            // Orbit Merging & Doubled Energy Pool (dist threshold enlarged x2.5: 450px -> 1125px)
+            const MERGED_ORBIT_DIST = 1125;
+            const isMergedNow = dist < MERGED_ORBIT_DIST;
+            const ps1 = s1 as any, ps2 = s2 as any;
+
+            if (isMergedNow) {
+              if (!ps1.isOrbitMerged || !ps2.isOrbitMerged) {
+                ps1.isOrbitMerged = true;
+                ps2.isOrbitMerged = true;
+                ps1.mergedPartnerId = s2.slotId;
+                ps2.mergedPartnerId = s1.slotId;
+                ps1.mergeBlendSpeed = 1.0 + Math.random() * 3.0; // 1.0s to 4.0s transition
+                ps2.mergeBlendSpeed = ps1.mergeBlendSpeed;
+
+                for (let k = 0; k < 4; k++) {
+                  const combined = s1.tanks[k] + s2.tanks[k];
+                  const mergedVal = Math.min(MAXTANK * 2, combined);
+                  s1.tanks[k] = mergedVal / 2;
+                  s2.tanks[k] = mergedVal / 2;
+                }
+              } else {
+                for (let k = 0; k < 4; k++) {
+                  const avg = (s1.tanks[k] + s2.tanks[k]) / 2;
+                  s1.tanks[k] = avg;
+                  s2.tanks[k] = avg;
+                }
+              }
+
+              // Smoothly ramp coopBlend towards 1.0 (takes 1.0 to 4.0s)
+              const spd = ps1.mergeBlendSpeed || 2.5;
+              ps1.coopBlend = Math.min(1.0, (ps1.coopBlend || 0) + dt / spd);
+              ps2.coopBlend = Math.min(1.0, (ps2.coopBlend || 0) + dt / spd);
+
+              // Visual flying bead transfer between merged players
+              for (let k = 0; k < 4; k++) {
+                if ((engine as any).flyingBeads && Math.random() < 0.18) {
+                  const fromS = Math.random() < 0.5 ? s1 : s2;
+                  const toS = fromS === s1 ? s2 : s1;
+                  (engine as any).flyingBeads.push({
+                    energy: k,
+                    x: fromS.player.x,
+                    y: fromS.player.y,
+                    startX: fromS.player.x,
+                    startY: fromS.player.y,
+                    targetSlotNum: toS.num,
+                    progress: 0,
+                    duration: 0.35 + Math.random() * 0.15,
+                    shapeKind: 'circle',
+                    size: 5
+                  });
+                }
+              }
+            } else if (ps1.isOrbitMerged || ps2.isOrbitMerged) {
+              // Severing Orbit: Smoothly unblend (1.0 -> 0.0) over 1.0..4.0s then 50/50 Energy Split
+              const spd = ps1.mergeBlendSpeed || 2.5;
+              ps1.coopBlend = Math.max(0.0, (ps1.coopBlend || 0) - dt / spd);
+              ps2.coopBlend = Math.max(0.0, (ps2.coopBlend || 0) - dt / spd);
+
+              if (ps1.coopBlend <= 0.01) {
+                for (let k = 0; k < 4; k++) {
+                  const combined = s1.tanks[k] + s2.tanks[k];
+                  const half = Math.min(MAXTANK, combined / 2);
+                  s1.tanks[k] = half;
+                  s2.tanks[k] = half;
+                }
+                ps1.isOrbitMerged = false;
+                ps2.isOrbitMerged = false;
+                ps1.mergedPartnerId = undefined;
+                ps2.mergedPartnerId = undefined;
               }
             }
           }
-        } else {
-          (s1 as any).coopBlend = ((s1 as any).coopBlend || 0) * Math.exp(-2.5 * dt);
-          (s2 as any).coopBlend = ((s2 as any).coopBlend || 0) * Math.exp(-2.5 * dt);
+        }
+      }
+    }
+  }
+
+  // Player <-> Mech Orbit Merging & 50/50 Severing (2.5x larger detection range: 600px)
+  for (const slotItem of activeSlots) {
+    const slot = slotItem as any;
+    const nearbyMech = engine.nearbyCache.find(m => Math.hypot(m.x - slot.player.x, m.y - slot.player.y) < (m.outerR + 600));
+    if (nearbyMech) {
+      if (!slot.mergedMech) {
+        slot.mergedMech = nearbyMech;
+        slot.isOrbitMerged = true;
+        nearbyMech.isOrbitMerged = true;
+        slot.mergeBlendSpeed = 1.0 + Math.random() * 3.0;
+        const eType = nearbyMech.energy || 0;
+        const combined = slot.tanks[eType] + 8;
+        slot.tanks[eType] = Math.min(MAXTANK * 2, combined) / 2;
+      }
+      const spd = slot.mergeBlendSpeed || 2.5;
+      slot.coopBlend = Math.min(1.0, (slot.coopBlend || 0) + dt / spd);
+    } else if (slot.mergedMech) {
+      const spd = slot.mergeBlendSpeed || 2.5;
+      slot.coopBlend = Math.max(0.0, (slot.coopBlend || 0) - dt / spd);
+      if (slot.coopBlend <= 0.01) {
+        const mMech = slot.mergedMech;
+        const eType = mMech.energy || 0;
+        const combined = slot.tanks[eType] * 2;
+        slot.tanks[eType] = Math.min(MAXTANK, combined / 2);
+        mMech.isOrbitMerged = false;
+        slot.mergedMech = null;
+        if (!activeSlots.some((s: any) => s !== slot && s.isOrbitMerged)) {
+          slot.isOrbitMerged = false;
         }
       }
     }
@@ -612,10 +703,39 @@ export function updateEngine(engine: ProunEngine, dt: number) {
 
       const pickupRadius = (LOCAL_MAX_ORB_R + 22) * (magnetMult > 1.0 ? 1.5 : 1.0);
       if (d < pickupRadius) {
-        closestSlot.tanks[o.energy] = Math.min(MAXTANK, closestSlot.tanks[o.energy] + 1);
+        const val = p.value || 3;
+        const maxCap = (closestSlot as any).isOrbitMerged ? (MAXTANK * 2) : MAXTANK;
+        closestSlot.tanks[o.energy] = Math.min(maxCap, closestSlot.tanks[o.energy] + val);
         closestSlot.collectFlash[o.energy] = 1;
-        if (engine.started) engine.audio.chirp(o.energy, closestSlot.tanks[o.energy] / MAXTANK);
+        if (engine.started) engine.audio.chirp(o.energy, closestSlot.tanks[o.energy] / maxCap);
+        
+        if ((engine as any).flyingBeads) {
+          (engine as any).flyingBeads.push({
+            energy: o.energy,
+            x: p.x,
+            y: p.y,
+            startX: p.x,
+            startY: p.y,
+            targetSlotNum: closestSlot.num,
+            progress: 0,
+            duration: 0.35 + Math.random() * 0.15,
+            shapeKind: p.shapeKind || 'circle',
+            size: p.size || 5.5
+          });
+        }
+
         Object.assign(p, spawnPart(o));
+      }
+    }
+  }
+
+  // Update flying beads animation progress
+  if ((engine as any).flyingBeads && (engine as any).flyingBeads.length > 0) {
+    const beads = (engine as any).flyingBeads;
+    for (let i = beads.length - 1; i >= 0; i--) {
+      beads[i].progress += dt / beads[i].duration;
+      if (beads[i].progress >= 1) {
+        beads.splice(i, 1);
       }
     }
   }
@@ -647,6 +767,14 @@ export function updateEngine(engine: ProunEngine, dt: number) {
       engine.audio.thrust.glide.detune.setTargetAtTime(starving ? 30 : 0, engine.audio.ac.currentTime, 0.2);
       engine.audio.thrust.glideG.gain.setTargetAtTime(
         (on ? 0.35 + sp * 0.55 : sp * 0.3) * (starving ? 0.5 : 1), engine.audio.ac.currentTime, 0.15);
+
+      if (engine.audio.thrust.subAmp) {
+        const subLvl = on ? (starving ? 0.08 : 0.22 + sp * 0.32) : sp * 0.08;
+        engine.audio.thrust.subAmp.gain.setTargetAtTime(subLvl, engine.audio.ac.currentTime, on ? 0.04 : 0.25);
+        if (engine.audio.thrust.subLp) {
+          engine.audio.thrust.subLp.frequency.setTargetAtTime(65 + sp * 115, engine.audio.ac.currentTime, 0.1);
+        }
+      }
     }
   }
 }

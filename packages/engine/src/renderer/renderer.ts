@@ -275,7 +275,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  draw(t: number, T: number, player: Player, fx: FxState, chunks: Map<string, any>, farChunks: Map<string, any>, dominant: Mech | null, tanks: number[], collectFlash: number[], worldSeed: number, particleFrac = 0.7, shockwaves: any[] = [], netPlayers: any[] = [], slots?: any[]) {
+  draw(t: number, T: number, player: Player, fx: FxState, chunks: Map<string, any>, farChunks: Map<string, any>, dominant: Mech | null, tanks: number[], collectFlash: number[], worldSeed: number, particleFrac = 0.7, shockwaves: any[] = [], netPlayers: any[] = [], slots?: any[], flyingBeads: any[] = []) {
     const curW = this.canvas.clientWidth || window.innerWidth;
     const curH = this.canvas.clientHeight || window.innerHeight;
     if (curW > 0 && curH > 0 && (curW !== this.W || curH !== this.H)) {
@@ -487,26 +487,59 @@ export class Renderer {
         if (ch) for (const o of ch.mechs) this.drawMech(o, T, t, player, dominant);
       }
 
-    // Particles
+    // Particles with Object Shape Emission
     for (let cy = y0; cy <= y1; cy++)
       for (let cx = x0; cx <= x1; cx++) {
         const ch = chunks.get(cx + ',' + cy);
         if (!ch) continue;
         for (const o of ch.mechs) {
           const col = ENERGY_COLOR[o.energy || 0];
-          ctx.fillStyle = col; ctx.strokeStyle = col;
           const activeN = Math.round(o.parts.length * particleFrac);
           for (let pi = 0; pi < activeN; pi++) {
             const p = o.parts[pi];
             const fade = Math.min(1, p.life * 1.5);
-            ctx.globalAlpha = 0.75 * fade;
-            ctx.beginPath(); ctx.arc(p.x, p.y, 2.4, 0, TAU); ctx.fill();
-            ctx.globalAlpha = 0.28 * fade;
+            const sz = p.size || 5;
+            const rot = (p.rot || 0) + (p.rotSpeed || 0) * t;
+
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(rot);
+
+            ctx.globalAlpha = 0.85 * fade;
+            ctx.fillStyle = col;
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1.4;
+
+            if (p.shapeKind === 'rect') {
+              ctx.fillRect(-sz * 0.5, -sz * 0.5, sz, sz);
+              ctx.strokeRect(-sz * 0.5, -sz * 0.5, sz, sz);
+            } else if (p.shapeKind === 'bar') {
+              ctx.fillRect(-sz * 0.7, -sz * 0.25, sz * 1.4, sz * 0.5);
+            } else if (p.shapeKind === 'ring') {
+              ctx.beginPath(); ctx.arc(0, 0, sz * 0.6, 0, TAU); ctx.stroke();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath(); ctx.arc(0, 0, sz * 0.25, 0, TAU); ctx.fill();
+            } else if (p.shapeKind === 'suprematist') {
+              ctx.beginPath();
+              ctx.moveTo(0, -sz * 0.7);
+              ctx.lineTo(sz * 0.6, sz * 0.5);
+              ctx.lineTo(-sz * 0.6, sz * 0.5);
+              ctx.closePath();
+              ctx.fill(); ctx.stroke();
+            } else {
+              // Circle with bright core
+              ctx.beginPath(); ctx.arc(0, 0, sz * 0.5, 0, TAU); ctx.fill();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath(); ctx.arc(0, 0, sz * 0.2, 0, TAU); ctx.fill();
+            }
+
+            ctx.globalAlpha = 0.3 * fade;
             ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(p.x, p.y);
-            ctx.lineTo(p.x - p.vx * 0.08, p.y - p.vy * 0.08);
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-p.vx * 0.08, -p.vy * 0.08);
             ctx.stroke();
+            ctx.restore();
           }
         }
       }
@@ -750,57 +783,158 @@ export class Renderer {
         const fillFrac = sTanks[i] / 16;
         const s = (9 + sTanks[i] * 0.5) * (1 + orb.score * 0.4);
 
-        // --- Sequencer Mode Orbit Ring & Racing Step Nodes ("У энергий может быть режим когда их много на орбите и они по очереди загораются, как секвенсор") ---
-        if (sTanks[i] >= 3) {
-          const orbitR = 38 + fillFrac * 16;
-          const numSeqNodes = Math.min(16, 4 + sTanks[i] * 2);
-          const activeSeqIdx = (slot._seqStep || 0) % numSeqNodes;
+        // --- Orbit Morphing & Bead Train Dynamics ("Паровозик" & Dynamic Orbit Deformation) ---
+        if (sTanks[i] >= 1) {
+          const partnerSlot = slot.mergedPartnerId ? activeSlots.find((s: any) => s.slotId === slot.mergedPartnerId) : null;
+          const mergedMech = slot.mergedMech;
+          const partner = partnerSlot ? partnerSlot.player : (mergedMech || null);
+          const isMerged = !!partner;
 
-          // Draw delicate translucent orbit ring line
+          const p1x = p.x, p1y = p.y;
+          const p2x = partner ? partner.x : p.x;
+          const p2y = partner ? partner.y : p.y;
+          const cx = (p1x + p2x) * 0.5;
+          const cy = (p1y + p2y) * 0.5;
+          const dist = Math.hypot(p2x - p1x, p2y - p1y);
+          const axisAng = dist > 1 ? Math.atan2(p2y - p1y, p2x - p1x) : 0;
+
+          const semiA = (dist * 0.5) + 65 + i * 10;
+          const semiB = 65 + i * 8;
+          const orbitR = 36 + fillFrac * 18 + i * 3;
+
+          const rawBlend = slot.coopBlend || 0;
+          // Smoothstep ease curve for ultra-liquid transition
+          const blend = rawBlend * rawBlend * (3 - 2 * rawBlend);
+
+          // Physical capacity limit: doubled capacity when merged (up to 32 beads)
+          const stadiumP = isMerged ? (TAU * Math.sqrt((semiA * semiA + semiB * semiB) / 2)) : (TAU * orbitR);
+          const maxBeads = Math.max(6, Math.floor(stadiumP / 11));
+          const actualTankVal = isMerged ? Math.round(sTanks[i] * (1 + blend)) : Math.round(sTanks[i]);
+          const numBeads = Math.min(actualTankVal, maxBeads);
+          const activeSeqIdx = (slot._seqStep || 0) % Math.max(1, numBeads);
+
+          // Function to compute morphing orbit shape with ultra-smooth blend
+          const getOrbitPt = (ang: number) => {
+            const ripple = Math.sin(ang * (2 + i) + t * (2.8 + i * 0.6) + i * 1.4) * (2 + fillFrac * 4);
+
+            // 1. Single orbit point
+            let morph = 0;
+            if (dominant) {
+              const mdx = dominant.x - p.x, mdy = dominant.y - p.y;
+              const mdist = Math.hypot(mdx, mdy);
+              if (mdist < 480 && mdist > 1) {
+                const mang = Math.atan2(mdy, mdx);
+                const diff = Math.cos(ang - mang);
+                morph = (1 - mdist / 480) * 16 * Math.max(-0.3, diff);
+              }
+            }
+            const rSolo = orbitR + morph + ripple;
+            const soloX = p.x + Math.cos(ang) * rSolo;
+            const soloY = p.y + Math.sin(ang) * rSolo;
+
+            if (isMerged && blend > 0.001) {
+              // 2. Merged stadium point
+              const cosA = Math.cos(ang), sinA = Math.sin(ang);
+              const lx = cosA * semiA;
+              const ly = sinA * semiB;
+              const stadX = cx + lx * Math.cos(axisAng) - ly * Math.sin(axisAng) + Math.cos(ang) * ripple;
+              const stadY = cy + lx * Math.sin(axisAng) + ly * Math.cos(axisAng) + Math.sin(ang) * ripple;
+
+              // Ultra-smooth lerp between solo circle and merged stadium oval
+              return {
+                x: (1 - blend) * soloX + blend * stadX,
+                y: (1 - blend) * soloY + blend * stadY,
+                ang
+              };
+            }
+
+            return { x: soloX, y: soloY, ang };
+          };
+
+          // Draw translucent deformed orbit contour
           ctx.strokeStyle = ENERGY_COLOR[i];
-          ctx.lineWidth = 1.2;
-          ctx.globalAlpha = 0.25 + fillFrac * 0.3;
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = 0.25 + fillFrac * 0.4;
           ctx.setLineDash([4, 4]);
           ctx.beginPath();
-          ctx.arc(p.x, p.y, orbitR, 0, TAU);
+          const steps = 40;
+          for (let s = 0; s <= steps; s++) {
+            const ang = (s / steps) * TAU;
+            const pt = getOrbitPt(ang);
+            if (s === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          }
+          ctx.closePath();
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.globalAlpha = 1.0;
 
-          // Render sequential racing nodes around orbit
-          for (let n = 0; n < numSeqNodes; n++) {
-            const nodeAng = (n / numSeqNodes) * TAU + orb.phase + i * (Math.PI / 2);
-            const nx = p.x + Math.cos(nodeAng) * orbitR;
-            const ny = p.y + Math.sin(nodeAng) * orbitR;
+          // Train motion phase ("паровозик")
+          const trainSpeed = 0.9 + i * 0.35;
+          const trainPhase = (t * trainSpeed + orb.phase + i * (Math.PI / 2)) % TAU;
+
+          // Render beads traveling like a train along orbit
+          for (let n = 0; n < numBeads; n++) {
+            const nodeAng = trainPhase + (n / maxBeads) * TAU + Math.sin(t * 3.5 + n * 0.6) * 0.04;
+            const pt = getOrbitPt(nodeAng);
             const isIgnited = n === activeSeqIdx;
 
-            ctx.save();
-            ctx.translate(nx, ny);
-            if (isIgnited) {
-              // Active ignited sequencer node: bright core & glowing burst ring
-              ctx.fillStyle = '#FFFFFF';
-              ctx.beginPath();
-              ctx.arc(0, 0, 3.5 + fillFrac * 1.5, 0, TAU);
-              ctx.fill();
+            // Scale & Position animation per orbit technique:
+            let beadScale = 1.0;
+            let beadRot = nodeAng + Math.PI / 2;
 
+            if (i === 0) {
+              // Orbit 0 (Bass / Red): Heavy rectangular beads with beat pulse scale
+              beadScale = 1.0 + 0.35 * Math.sin(t * 8.5 - n * 0.7);
+            } else if (i === 1) {
+              // Orbit 1 (Harmony / Blue): Soft floating wavy scale
+              beadScale = 0.9 + 0.3 * Math.sin(t * 4.0 + n * 0.9);
+            } else if (i === 2) {
+              // Orbit 2 (Melody / Yellow): Fast conveyor with cascading wave scale
+              beadScale = 0.8 + 0.5 * Math.sin(t * 11.0 + n * 1.1);
+            } else if (i === 3) {
+              // Orbit 3 (Percussion / Green-White): Diamond beads with sharp rot
+              beadScale = 0.85 + 0.4 * Math.sin(t * 14.0 - n * 0.5);
+              beadRot = t * 7 + n;
+            }
+
+            ctx.save();
+            ctx.translate(pt.x, pt.y);
+            ctx.rotate(beadRot);
+            ctx.scale(beadScale, beadScale);
+
+            if (isIgnited) {
+              // Active ignited bead: white core & glowing burst aura
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath(); ctx.arc(0, 0, 3.5 + fillFrac * 1.5, 0, TAU); ctx.fill();
               ctx.strokeStyle = ENERGY_COLOR[i];
               ctx.lineWidth = 2.0;
               ctx.globalAlpha = 0.85;
-              ctx.beginPath();
-              ctx.arc(0, 0, 7.5 + fillFrac * 3.5, 0, TAU);
-              ctx.stroke();
-
-              ctx.globalAlpha = 0.35;
-              ctx.beginPath();
-              ctx.arc(0, 0, 13.0 + fillFrac * 4.0, 0, TAU);
-              ctx.stroke();
+              ctx.beginPath(); ctx.arc(0, 0, 7.5 + fillFrac * 3.5, 0, TAU); ctx.stroke();
             } else {
-              // Passive sequencer bead
               ctx.fillStyle = ENERGY_COLOR[i];
-              ctx.globalAlpha = 0.35 + (n / numSeqNodes) * 0.25;
-              ctx.beginPath();
-              ctx.arc(0, 0, 1.8, 0, TAU);
-              ctx.fill();
+              ctx.strokeStyle = ENERGY_COLOR[i];
+              ctx.globalAlpha = 0.5 + (n / numBeads) * 0.4;
+              ctx.lineWidth = 1.2;
+
+              if (i === 0) {
+                // Square bead for Orbit 0
+                ctx.fillRect(-2.5, -2.5, 5, 5);
+              } else if (i === 2) {
+                // Pill bead for Orbit 2
+                ctx.beginPath();
+                ctx.arc(-2, 0, 2.5, 0, TAU);
+                ctx.arc(2, 0, 2.5, 0, TAU);
+                ctx.fill();
+              } else if (i === 3) {
+                // Diamond bead for Orbit 3
+                ctx.beginPath();
+                ctx.moveTo(0, -3.5); ctx.lineTo(3.5, 0); ctx.lineTo(0, 3.5); ctx.lineTo(-3.5, 0);
+                ctx.closePath(); ctx.fill(); ctx.stroke();
+              } else {
+                // Circle bead for Orbit 1
+                ctx.beginPath(); ctx.arc(0, 0, 2.5, 0, TAU); ctx.fill();
+              }
             }
             ctx.restore();
           }
@@ -845,6 +979,61 @@ export class Renderer {
           ctx.beginPath(); ctx.arc(0, 0, s * (1.4 + (1 - orb.flashR) * 1.6), 0, TAU); ctx.stroke();
           ctx.globalAlpha = 1;
         }
+        ctx.restore(); // Restore orb translate
+      }
+    } // End activeSlots loop
+
+    // Render Flying Beads (collection fly-to-orbit and co-op bead transfer)
+    if (flyingBeads && flyingBeads.length > 0) {
+      for (const fb of flyingBeads) {
+        const targetSlot = activeSlots.find((s: any) => s.num === fb.targetSlotNum) || activeSlots[0];
+        const tx = targetSlot ? targetSlot.player.x : fb.startX;
+        const ty = targetSlot ? targetSlot.player.y : fb.startY;
+
+        const u = 1 - fb.progress;
+        const tt = fb.progress;
+
+        // Curved flight arc
+        const midX = (fb.startX + tx) * 0.5 + Math.sin(fb.progress * Math.PI) * 45;
+        const midY = (fb.startY + ty) * 0.5 - Math.sin(fb.progress * Math.PI) * 45;
+
+        const curX = u * u * fb.startX + 2 * u * tt * midX + tt * tt * tx;
+        const curY = u * u * fb.startY + 2 * u * tt * midY + tt * tt * ty;
+
+        const col = ENERGY_COLOR[fb.energy || 0];
+        const sz = (fb.size || 6) * (1 + Math.sin(fb.progress * Math.PI) * 0.4);
+        const alpha = Math.sin(fb.progress * Math.PI) * 0.85 + 0.15;
+
+        ctx.save();
+        ctx.translate(curX, curY);
+        ctx.fillStyle = col;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.4;
+        ctx.globalAlpha = alpha;
+
+        if (fb.shapeKind === 'rect') {
+          ctx.fillRect(-sz * 0.5, -sz * 0.5, sz, sz);
+          ctx.strokeRect(-sz * 0.5, -sz * 0.5, sz, sz);
+        } else if (fb.shapeKind === 'bar') {
+          ctx.fillRect(-sz * 0.6, -sz * 0.25, sz * 1.2, sz * 0.5);
+        } else if (fb.shapeKind === 'suprematist') {
+          ctx.beginPath();
+          ctx.moveTo(0, -sz * 0.7);
+          ctx.lineTo(sz * 0.6, sz * 0.5);
+          ctx.lineTo(-sz * 0.6, sz * 0.5);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+        } else {
+          ctx.beginPath(); ctx.arc(0, 0, sz * 0.5, 0, TAU); ctx.fill();
+          ctx.stroke();
+        }
+
+        // Tail spark
+        ctx.globalAlpha = alpha * 0.4;
+        ctx.beginPath();
+        ctx.arc((fb.startX - curX) * 0.1, (fb.startY - curY) * 0.1, sz * 0.3, 0, TAU);
+        ctx.fill();
+
         ctx.restore();
       }
     }

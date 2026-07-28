@@ -63,8 +63,22 @@ export class AudioManager {
     this.masterVol = this.ac.createGain(); this.masterVol.gain.value = this.uiMaster;
     this.masterVol.connect(this.masterMute);
 
+    // 2-Band Equalizer Chain optimized for 10" Subwoofer & 8" Main Woofers
+    const subEq = this.ac.createBiquadFilter();
+    subEq.type = 'lowshelf';
+    subEq.frequency.value = 95; // 95 Hz cutoff for 10" subwoofer
+    subEq.gain.value = 5.2;     // +5.2 dB deep sub-bass boost
+
+    const lowMidEq = this.ac.createBiquadFilter();
+    lowMidEq.type = 'peaking';
+    lowMidEq.frequency.value = 220; // 220 Hz low-mids for 8" main woofers
+    lowMidEq.Q.value = 1.1;
+    lowMidEq.gain.value = 3.6;      // +3.6 dB warm body boost
+
     this.bus = this.ac.createGain(); this.bus.gain.value = 1;
-    this.bus.connect(this.masterVol);
+    this.bus.connect(subEq);
+    subEq.connect(lowMidEq);
+    lowMidEq.connect(this.masterVol);
 
     this.objGain = this.ac.createGain(); this.objGain.gain.value = this.uiObjVol; this.objGain.connect(this.bus);
     this.plrGain = this.ac.createGain(); this.plrGain.gain.value = this.uiPlrVol; this.plrGain.connect(this.bus);
@@ -90,9 +104,10 @@ export class AudioManager {
     const nd = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < nLen; i++) nd[i] = Math.random() * 2 - 1;
 
-    const b1 = this.ac.createOscillator(); b1.type = 'sine'; b1.frequency.value = ROOT * 2;
+    // Sub-bass drone tuned to D1 fundamental (36.7 Hz)
+    const b1 = this.ac.createOscillator(); b1.type = 'sine'; b1.frequency.value = ROOT;
     const b1g = this.ac.createGain(); b1g.gain.value = 0;
-    b1g.gain.setTargetAtTime(0.016, this.ac.currentTime, 4);
+    b1g.gain.setTargetAtTime(0.045, this.ac.currentTime, 4);
     b1.connect(b1g); b1g.connect(this.objGain); b1.start();
 
     const bn = this.ac.createBufferSource(); bn.buffer = this.noiseBuf; bn.loop = true;
@@ -105,6 +120,7 @@ export class AudioManager {
     this.windGain = this.ac.createGain(); this.windGain.gain.value = 0;
     wn.connect(wlp); wlp.connect(this.windGain); this.windGain.connect(this.plrGain); wn.start();
 
+    // Engine Thrust Synthesis with 10" Subwoofer LFE Layer
     const mvLp = this.ac.createBiquadFilter(); mvLp.type = 'lowpass'; mvLp.frequency.value = 320; mvLp.Q.value = 0.8;
     const mvAmp = this.ac.createGain(); mvAmp.gain.value = 0;
     mvLp.connect(mvAmp); mvAmp.connect(this.plrGain);
@@ -120,7 +136,16 @@ export class AudioManager {
     const trem = this.ac.createOscillator(); trem.type = 'sine'; trem.frequency.value = 4;
     const tremD = this.ac.createGain(); tremD.gain.value = 0;
     trem.connect(tremD); tremD.connect(mvAmp.gain); trem.start();
-    this.thrust = { lp: mvLp, amp: mvAmp, glide, glideG, trem, tremD };
+
+    // Dedicated Sub-Bass Fundamental Layer for 10" Subwoofer (D1 = 36.7Hz, A1 = 55Hz)
+    const pedSub1 = this.ac.createOscillator(); pedSub1.type = 'sine'; pedSub1.frequency.value = ROOT;
+    const pedSub2 = this.ac.createOscillator(); pedSub2.type = 'triangle'; pedSub2.frequency.value = ROOT * 1.5;
+    const subLp = this.ac.createBiquadFilter(); subLp.type = 'lowpass'; subLp.frequency.value = 110;
+    const subAmp = this.ac.createGain(); subAmp.gain.value = 0;
+    pedSub1.connect(subLp); pedSub2.connect(subLp); subLp.connect(subAmp); subAmp.connect(this.plrGain);
+    pedSub1.start(); pedSub2.start();
+
+    this.thrust = { lp: mvLp, amp: mvAmp, glide, glideG, trem, tremD, subAmp, subLp };
 
     const susDef = [
       { g: 0.075, type: 'triangle' as OscillatorType },
@@ -245,6 +270,10 @@ export class AudioManager {
     f2.frequency.exponentialRampToValueAtTime(F[1] * 0.82, t1);
     const g2 = this.ac.createGain(); g2.gain.value = 0.7;
 
+    // Sub-Bass fundamental bypass path (preserves 30-180 Hz for 10" subwoofer)
+    const subLp = this.ac.createBiquadFilter(); subLp.type = 'lowpass'; subLp.frequency.value = 180;
+    const subG = this.ac.createGain(); subG.gain.value = 0.65;
+
     const amp = this.ac.createGain();
     amp.gain.setValueAtTime(0, t0);
     amp.gain.linearRampToValueAtTime(g, t0 + 0.007);
@@ -253,6 +282,7 @@ export class AudioManager {
     o1.connect(sh);
     sh.connect(f1); f1.connect(amp);
     sh.connect(g2); g2.connect(f2); f2.connect(amp);
+    sh.connect(subLp); subLp.connect(subG); subG.connect(amp);
     amp.connect(opt.out || this.sfxOut!);
     if (send > 0.01) { const s = this.ac.createGain(); s.gain.value = send; amp.connect(s); s.connect(this.delayIn!); }
     const rs = this.ac.createGain(); rs.gain.value = 0.16; amp.connect(rs); rs.connect(this.reverbIn!);
@@ -310,6 +340,32 @@ export class AudioManager {
     }
   }
 
+  playSubImpact(fBase: number = 73.4, dur: number = 0.35, g: number = 0.28) {
+    if (!this.isAudioOn() || !this.ac) return;
+    const t0 = this.ac.currentTime + 0.003;
+    const t1 = t0 + dur;
+
+    // Dual sub-bass drop oscillator tailored for 10" subwoofer room rumble (73Hz -> 36.7Hz)
+    const sub1 = this.ac.createOscillator(); sub1.type = 'sine';
+    sub1.frequency.setValueAtTime(fBase, t0);
+    sub1.frequency.exponentialRampToValueAtTime(36.708, t1);
+
+    const sub2 = this.ac.createOscillator(); sub2.type = 'triangle';
+    sub2.frequency.setValueAtTime(fBase * 0.75, t0);
+    sub2.frequency.exponentialRampToValueAtTime(27.5, t1);
+
+    const lp = this.ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 140;
+
+    const amp = this.ac.createGain();
+    amp.gain.setValueAtTime(0, t0);
+    amp.gain.linearRampToValueAtTime(g, t0 + 0.01);
+    amp.gain.exponentialRampToValueAtTime(0.0003, t1);
+
+    sub1.connect(lp); sub2.connect(lp); lp.connect(amp); amp.connect(this.plrGain || this.bus!);
+    sub1.start(t0); sub2.start(t0);
+    sub1.stop(t1 + 0.05); sub2.stop(t1 + 0.05);
+  }
+
   noiseBurst(when: number, g: number) {
     if (!this.isAudioOn() || !this.ac || !this.noiseBuf) return;
     const t0 = Math.max(when, this.ac.currentTime + 0.003);
@@ -321,6 +377,9 @@ export class AudioManager {
     amp.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.13);
     src.connect(hp); hp.connect(amp); amp.connect(this.sfxOut!);
     src.start(t0, Math.random()); src.stop(t0 + 0.16);
+
+    // Complement noise burst with deep sub-bass impact for 10" subwoofer
+    this.playSubImpact(90, 0.22, g * 1.1);
   }
 
   private _lastPickupTime = 0;
@@ -356,6 +415,18 @@ export class AudioManager {
     osc.connect(filter);
     filter.connect(amp);
     amp.connect(this.plrGain || this.bus!);
+
+    // Warm Sub-Bass Sine Thud for 10" Subwoofer on Particle Pickup
+    const subOsc = this.ac.createOscillator();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(Math.max(45, f * 0.25), t0);
+    subOsc.frequency.exponentialRampToValueAtTime(36.7, t0 + 0.12);
+    const subAmp = this.ac.createGain();
+    subAmp.gain.setValueAtTime(0, t0);
+    subAmp.gain.linearRampToValueAtTime(0.07, t0 + 0.008);
+    subAmp.gain.exponentialRampToValueAtTime(0.0002, t0 + 0.15);
+    subOsc.connect(subAmp); subAmp.connect(this.plrGain || this.bus!);
+    subOsc.start(t0); subOsc.stop(t0 + 0.16);
 
     // Soft spatial reverb send
     if (this.reverbIn) {
@@ -448,25 +519,26 @@ export class AudioManager {
     const isAnyCoop = activeSlots.length > 1;
 
     // 32-step polyrhythmic scale matrices per player slot (Red, Black, Gold, Blue)
+    // Transposed down to octaves 0 (D1 = 36.7Hz sub-bass) and 1 (D2 = 73.4Hz low-bass) for 10" subwoofer + 8" monitors
     const scaleMatrices: Record<number, { degrees: number[]; octaves: number[]; accents: number[] }> = {
-      1: { // Red (Energy 0 - Suprematist Red)
+      1: { // Red (Energy 0 - Sub-Bass Anchor & Low-Mid Pulse)
         degrees: [0, 2, 4, 7, 0, 5, 9, 12,  2, 4, 7, 11, 4, 7, 12, 14,  0, 3, 5, 8, 3, 7, 10, 12,  5, 7, 12, 15, 7, 10, 14, 12],
-        octaves: [2, 3, 2, 4, 3, 2, 4, 5,  2, 3, 4, 3, 2, 4, 3, 5,  2, 3, 2, 4, 3, 3, 4, 5,  3, 4, 3, 5, 4, 3, 4, 5],
+        octaves: [0, 1, 0, 2, 1, 0, 2, 3,  0, 1, 2, 1, 0, 2, 1, 3,  0, 1, 0, 2, 1, 1, 2, 3,  1, 2, 1, 3, 2, 1, 2, 3],
         accents: [1, 0, 0, 1, 0, 1, 0, 1,  0, 1, 0, 1, 1, 0, 1, 0,  1, 0, 0, 1, 0, 1, 0, 1,  1, 1, 0, 1, 0, 1, 1, 0]
       },
-      2: { // Black (Energy 1 - Suprematist Black)
+      2: { // Black (Energy 1 - Heavy Sub-Percussion & Metallic Click)
         degrees: [0, 5, 2, 7, 0, 9, 5, 12,  0, 4, 7, 11, 2, 5, 9, 14,  0, 7, 4, 9, 2, 11, 7, 12,  0, 5, 9, 12, 4, 7, 11, 14],
-        octaves: [2, 3, 3, 4, 2, 4, 3, 5,  2, 3, 4, 4, 3, 4, 5, 5,  2, 3, 4, 3, 3, 4, 4, 5,  3, 4, 4, 5, 4, 5, 5, 6],
+        octaves: [0, 1, 1, 2, 0, 2, 1, 3,  0, 1, 2, 2, 1, 2, 3, 3,  0, 1, 2, 1, 1, 2, 2, 3,  1, 2, 2, 3, 2, 3, 3, 4],
         accents: [1, 0, 1, 0, 1, 0, 1, 1,  0, 1, 0, 1, 0, 1, 1, 0,  1, 0, 1, 0, 1, 0, 1, 1,  1, 0, 1, 1, 0, 1, 0, 1]
       },
-      3: { // Gold (Energy 2 - Suprematist Gold)
+      3: { // Gold (Energy 2 - Resonant Low-Mid Body & Chime)
         degrees: [0, 4, 7, 11, 14, 11, 7, 4,  2, 5, 9, 12, 16, 12, 9, 5,  0, 3, 7, 10, 14, 10, 7, 3,  2, 7, 11, 14, 17, 14, 11, 7],
-        octaves: [3, 3, 4, 4, 5, 4, 4, 3,  3, 4, 4, 5, 5, 5, 4, 4,  3, 3, 4, 4, 5, 4, 4, 3,  4, 4, 5, 5, 6, 5, 5, 4],
+        octaves: [1, 1, 2, 2, 3, 2, 2, 1,  1, 2, 2, 3, 3, 3, 2, 2,  1, 1, 2, 2, 3, 2, 2, 1,  2, 2, 3, 3, 4, 3, 3, 2],
         accents: [1, 0, 0, 1, 1, 0, 0, 1,  0, 1, 1, 0, 1, 0, 1, 0,  1, 0, 0, 1, 1, 0, 0, 1,  1, 1, 0, 1, 1, 0, 1, 0]
       },
-      4: { // Blue (Energy 3 - Suprematist Blue)
+      4: { // Blue (Energy 3 - Full Spectrum Plucked Synth)
         degrees: [0, 2, 5, 7, 9, 12, 14, 16,  5, 7, 9, 12, 14, 16, 19, 16,  0, 4, 7, 9, 12, 14, 17, 14,  2, 5, 9, 12, 16, 14, 12, 7],
-        octaves: [2, 3, 3, 4, 4, 5, 5, 6,  3, 4, 4, 5, 5, 6, 6, 5,  2, 3, 4, 4, 5, 5, 6, 5,  3, 4, 5, 5, 6, 5, 4, 3],
+        octaves: [1, 2, 2, 3, 3, 4, 4, 5,  2, 3, 3, 4, 4, 5, 5, 4,  1, 2, 3, 3, 4, 4, 5, 4,  2, 3, 4, 4, 5, 4, 3, 2],
         accents: [0, 1, 0, 1, 0, 1, 1, 0,  1, 0, 1, 0, 1, 1, 0, 1,  0, 1, 0, 1, 0, 1, 1, 0,  1, 0, 1, 1, 1, 0, 1, 0]
       }
     };
@@ -497,7 +569,7 @@ export class AudioManager {
         const isAccent = matrix.accents[step % 32] === 1;
 
         const baseEnergy = (slot.num - 1) % 4;
-        const freq = modeFreq(baseEnergy, deg, Math.max(2, oct));
+        const freq = modeFreq(baseEnergy, deg, Math.max(0, oct));
 
         const gain = isBoosting ? 0.095 : (0.025 + Math.min(speed / 520, 1.0) * 0.045);
 
