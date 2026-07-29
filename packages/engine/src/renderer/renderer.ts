@@ -54,10 +54,17 @@ export class Renderer {
     this.grainPattern = pattern;
   }
 
+  get pal() { return levelRegistry.getActiveConfig().palette; }
+  get ink() { return this.pal.ink || INK; }
+  get red() { return this.pal.red || RED; }
+  get cream() { return this.pal.cream || CREAM; }
+  get energyColors() { return this.pal.energyColors || ENERGY_COLOR; }
+
   drawProunEl(o: Mech, el: any, t: number, px: number, py: number) {
     const ctx = this.ctx;
-    const c = ENERGY_COLOR[o.energy || 0];
-    const col = el.col === 0 ? c : INK;
+    const isNeonGlow = levelRegistry.getActiveLevelId() === 2 || this.pal.paper === '#0A0A16';
+    const c = this.energyColors[o.energy || 0];
+    const col = el.col === 0 ? c : this.ink;
     const ax = Math.cos(o.axis || 0), ay = Math.sin(o.axis || 0);
     const nx = -ay, ny = ax;
     
@@ -81,19 +88,25 @@ export class Renderer {
     ctx.rotate(rot);
     ctx.scale(sc, sc);
 
+    if (isNeonGlow) {
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 12;
+    }
+
+    const activeLevelId = levelRegistry.getActiveLevelId();
     ctx.save();
     ctx.translate((5 + el.depth * 11) * 0.6, 5 + el.depth * 11);
     ctx.globalAlpha = 0.12;
-    ctx.fillStyle = INK; ctx.strokeStyle = INK;
-    prounShape(ctx, el, true);
+    ctx.fillStyle = this.ink; ctx.strokeStyle = this.ink;
+    prounShape(ctx, el, true, isNeonGlow, activeLevelId);
     ctx.restore();
 
     ctx.globalAlpha = 1;
     ctx.fillStyle = col; ctx.strokeStyle = col;
-    prounShape(ctx, el, el.kind !== 'needle');
+    prounShape(ctx, el, el.kind !== 'needle', isNeonGlow, activeLevelId);
 
     if (el.kind === 'plane') {
-      ctx.globalAlpha = 0.5; ctx.strokeStyle = INK; ctx.lineWidth = 1.3;
+      ctx.globalAlpha = 0.5; ctx.strokeStyle = this.ink; ctx.lineWidth = 1.3;
       ctx.strokeRect(-el.len / 2 - 6, -el.wid / 2 + 6, el.len, el.wid);
       ctx.globalAlpha = 1;
     }
@@ -109,17 +122,226 @@ export class Renderer {
 
   drawMechCore(o: Mech) {
     const ctx = this.ctx;
-    const c = ENERGY_COLOR[o.energy || 0];
+    const activeLevelId = levelRegistry.getActiveLevelId();
+    const isNeonGlow = activeLevelId === 2 || this.pal.paper === '#0A0A16';
+    const c = this.energyColors[o.energy || 0];
     ctx.save();
     ctx.rotate(o.coreRot);
     const sc = 1 + o.corePulse * 0.1;
     ctx.scale(sc, sc);
     ctx.fillStyle = c; ctx.strokeStyle = c;
     const cs = o.coreSize;
+
+    if (activeLevelId === 3) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowOffsetY = cs * 0.12;
+      ctx.shadowBlur = cs * 0.22;
+
+      switch (o.energy) {
+        case 0: { // 🌸 Organic Detailed Sakura Rose Planet
+          const petN = 14;
+          for (let p = 0; p < petN; p++) {
+            const a = p * (TAU / petN);
+            ctx.save();
+            ctx.rotate(a);
+            const petGrad = ctx.createLinearGradient(0, 0, 0, -cs * 1.15);
+            petGrad.addColorStop(0, '#FFE4E8');
+            petGrad.addColorStop(0.5, '#FF80AB');
+            petGrad.addColorStop(1, '#C2185B');
+            ctx.fillStyle = petGrad;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(cs * 0.45, -cs * 0.6, 0, -cs * 1.15);
+            ctx.quadraticCurveTo(-cs * 0.45, -cs * 0.6, 0, 0);
+            ctx.fill();
+            // Fine Petal Rib Line
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(0, -cs * 0.2); ctx.lineTo(0, -cs * 0.95); ctx.stroke();
+            ctx.restore();
+          }
+
+          // Center Stamen Filaments & Pistil Core
+          ctx.beginPath(); ctx.arc(0, 0, cs * 0.38, 0, TAU);
+          const coreGrad = ctx.createRadialGradient(-cs * 0.1, -cs * 0.1, 1, 0, 0, cs * 0.38);
+          coreGrad.addColorStop(0, '#FFFFFF');
+          coreGrad.addColorStop(0.6, '#FFF59D');
+          coreGrad.addColorStop(1, '#FBC02D');
+          ctx.fillStyle = coreGrad; ctx.fill();
+
+          ctx.strokeStyle = '#E65100';
+          ctx.lineWidth = 1.2;
+          for (let s = 0; s < 12; s++) {
+            const sa = s * (TAU / 12);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(Math.cos(sa) * cs * 0.32, Math.sin(sa) * cs * 0.32);
+            ctx.stroke();
+            ctx.beginPath(); ctx.arc(Math.cos(sa) * cs * 0.32, Math.sin(sa) * cs * 0.32, 2, 0, TAU);
+            ctx.fillStyle = '#E65100'; ctx.fill();
+          }
+          break;
+        }
+        case 1: { // 🪷 Organic Detailed Blue Lotus Planet
+          const petN = 10;
+          for (let layer = 2; layer >= 1; layer--) {
+            const lScale = layer === 2 ? 1.0 : 0.72;
+            for (let p = 0; p < petN; p++) {
+              const a = p * (TAU / petN) + (layer === 1 ? Math.PI / petN : 0);
+              ctx.save();
+              ctx.rotate(a);
+              const petGrad = ctx.createLinearGradient(0, 0, 0, -cs * 1.2 * lScale);
+              petGrad.addColorStop(0, '#E0F7FA');
+              petGrad.addColorStop(0.5, '#4DD0E1');
+              petGrad.addColorStop(1, '#006064');
+              ctx.fillStyle = petGrad;
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.quadraticCurveTo(cs * 0.38 * lScale, -cs * 0.6 * lScale, 0, -cs * 1.2 * lScale);
+              ctx.quadraticCurveTo(-cs * 0.38 * lScale, -cs * 0.6 * lScale, 0, 0);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+          ctx.beginPath(); ctx.arc(0, 0, cs * 0.32, 0, TAU);
+          ctx.fillStyle = '#E0F7FA'; ctx.fill();
+          break;
+        }
+        case 2: { // 🌻 Organic Detailed Giant Sunflower Planet
+          const petN = 20;
+          for (let p = 0; p < petN; p++) {
+            const a = p * (TAU / petN);
+            ctx.save();
+            ctx.rotate(a);
+            const petGrad = ctx.createLinearGradient(0, 0, 0, -cs * 1.25);
+            petGrad.addColorStop(0, '#FFF9C4');
+            petGrad.addColorStop(0.4, '#FBC02D');
+            petGrad.addColorStop(1, '#E65100');
+            ctx.fillStyle = petGrad;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(cs * 0.28, -cs * 0.6, 0, -cs * 1.25);
+            ctx.quadraticCurveTo(-cs * 0.28, -cs * 0.6, 0, 0);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Fibonacci Spiral Sunflower Seed Core
+          ctx.beginPath(); ctx.arc(0, 0, cs * 0.52, 0, TAU);
+          const seedGrad = ctx.createRadialGradient(-cs * 0.15, -cs * 0.15, 2, 0, 0, cs * 0.52);
+          seedGrad.addColorStop(0, '#5D4037');
+          seedGrad.addColorStop(0.8, '#261C14');
+          seedGrad.addColorStop(1, '#1B5E20');
+          ctx.fillStyle = seedGrad; ctx.fill();
+
+          ctx.fillStyle = '#FFB300';
+          for (let n = 1; n < 35; n++) {
+            const r = Math.sqrt(n) * (cs * 0.08);
+            const theta = n * 137.5 * (Math.PI / 180);
+            const sx = Math.cos(theta) * r, sy = Math.sin(theta) * r;
+            ctx.beginPath(); ctx.arc(sx, sy, 2.2, 0, TAU); ctx.fill();
+          }
+          break;
+        }
+        case 3: { // 🪻 Organic Detailed Violet Orchid Planet
+          const petN = 6;
+          for (let p = 0; p < petN; p++) {
+            const a = p * (TAU / petN);
+            ctx.save();
+            ctx.rotate(a);
+            const petGrad = ctx.createLinearGradient(0, 0, 0, -cs * 1.2);
+            petGrad.addColorStop(0, '#F3E5F5');
+            petGrad.addColorStop(0.5, '#BA68C8');
+            petGrad.addColorStop(1, '#4A148C');
+            ctx.fillStyle = petGrad;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(cs * 0.42, -cs * 0.6, 0, -cs * 1.2);
+            ctx.quadraticCurveTo(-cs * 0.42, -cs * 0.6, 0, 0);
+            ctx.fill();
+            ctx.restore();
+          }
+          ctx.beginPath(); ctx.arc(0, 0, cs * 0.35, 0, TAU);
+          ctx.fillStyle = '#FFFFFF'; ctx.fill();
+          break;
+        }
+      }
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.restore();
+      return;
+    }
+    if (activeLevelId === 4) {
+      ctx.fillStyle = c;
+      ctx.font = `900 ${Math.max(11, Math.round(cs * 0.4))}px "Courier New", Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      switch (o.energy) {
+        case 0: {
+          const lines = ['  .---.  ', ' / o o \\ ', '(=======)', ' /|/|/|\\ '];
+          lines.forEach((line, idx) => ctx.fillText(line, 0, (idx - 1.5) * 14));
+          break;
+        }
+        case 1: {
+          const lines = ['   .---.   ', ' ./  #  \\. ', '( # # # # )--', ' \'\\  #  /\' ', '   \'---\'   '];
+          lines.forEach((line, idx) => ctx.fillText(line, 0, (idx - 2) * 12));
+          break;
+        }
+        case 2: {
+          const lines = ['   .---.   ', ' ./ * * \\. ', '| * (o) * |>', ' \'\\ * * /\' ', '   \'---\'   '];
+          lines.forEach((line, idx) => ctx.fillText(line, 0, (idx - 2) * 12));
+          break;
+        }
+        case 3:
+        default: {
+          const lines = [' [||] [||] ', '[====#====]', '/|/|/|/|/|\\'];
+          lines.forEach((line, idx) => ctx.fillText(line, 0, (idx - 1) * 14));
+          break;
+        }
+      }
+      ctx.restore();
+      return;
+    }
+    if (isNeonGlow) {
+      ctx.shadowColor = c;
+      ctx.shadowBlur = 16;
+      switch (o.energy) {
+        case 0:
+          ctx.beginPath();
+          for (let p = 0; p < 8; p++) {
+            const ang = p * (TAU / 8);
+            const pr = (p % 2 === 0) ? cs * 0.85 : cs * 0.4;
+            const px = Math.cos(ang) * pr, py = Math.sin(ang) * pr;
+            if (p === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+          break;
+        case 1:
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(0, 0, cs * 0.8, 0, TAU); ctx.stroke();
+          ctx.beginPath(); ctx.arc(0, 0, cs * 0.5, 0, TAU); ctx.stroke();
+          ctx.beginPath(); ctx.arc(0, 0, cs * 0.2, 0, TAU); ctx.fill();
+          break;
+        case 2:
+          ctx.beginPath();
+          ctx.moveTo(0, -cs * 0.85); ctx.lineTo(cs * 0.6, 0); ctx.lineTo(0, cs * 0.85); ctx.lineTo(-cs * 0.6, 0);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+          break;
+        case 3:
+          ctx.fillRect(-cs * 1.2, -cs * 0.25, cs * 2.4, cs * 0.5);
+          for (let i = -3; i <= 3; i++) {
+            ctx.fillRect(i * 6 - 1.5, -cs * 0.55, 3, cs * 0.25);
+          }
+          break;
+      }
+      ctx.shadowBlur = 0;
+      ctx.restore();
+      return;
+    }
     switch (o.energy) {
       case 0:
         shadowAnd(ctx, () => ctx.fillRect(-cs / 2, -cs * 0.4, cs, cs * 0.8));
-        ctx.strokeStyle = INK; ctx.lineWidth = 1.5;
+        ctx.strokeStyle = this.ink; ctx.lineWidth = 1.5;
         ctx.strokeRect(-cs / 2 - 7, -cs * 0.4 + 7, cs, cs * 0.8);
         break;
       case 1:
@@ -150,7 +372,7 @@ export class Renderer {
 
   drawOrbitalBody(o: Mech, T: number, t: number, player: Player) {
     const ctx = this.ctx;
-    const c = ENERGY_COLOR[o.energy || 0];
+    const c = this.energyColors[o.energy || 0];
     const px = player.x - o.x, py = player.y - o.y;
     
     for (const ring of o.rings) {
@@ -162,18 +384,77 @@ export class Renderer {
         return [ex * ct - ey * st, ex * st + ey * ct];
       };
 
-      ctx.strokeStyle = INK;
-      ctx.globalAlpha = 0.15;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      for (let a = 0; a <= 72; a++) {
-        const ang = a / 72 * TAU;
-        const rad = ring.wavy ? rr + Math.sin(ang * 7 + t * 1.5 * ring.dir!) * 5 : rr;
-        const [wx, wy] = pt(ang, rad);
-        if (a === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
+      const activeLvlTrackId = levelRegistry.getActiveLevelId();
+      const isNeonGlowTrack = activeLvlTrackId === 2 || this.pal.paper === '#0A0A16';
+      if (activeLvlTrackId === 3) {
+        ctx.save();
+        ctx.strokeStyle = '#388E3C';
+        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        const petals = 6;
+        for (let a = 0; a <= 120; a++) {
+          const ang = (a / 120) * TAU;
+          const vineWave = Math.sin(ang * 16 + t * 2) * 5;
+          const petalR = rr + Math.sin(ang * petals) * (rr * 0.15) + vineWave;
+          const [wx, wy] = pt(ang, petalR);
+          if (a === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        // Tiny Sprouting Leaf Buds along Vine Track
+        ctx.fillStyle = '#A5D6A7';
+        for (let l = 0; l < 12; l++) {
+          const lang = l * (TAU / 12);
+          const petalR = rr + Math.sin(lang * petals) * (rr * 0.15);
+          const [lx, ly] = pt(lang, petalR);
+          ctx.beginPath(); ctx.ellipse(lx, ly, 4, 2, lang + Math.PI / 4, 0, TAU); ctx.fill();
+        }
+        ctx.restore();
+      } else if (activeLvlTrackId === 4) {
+        ctx.save();
+        ctx.fillStyle = c;
+        ctx.font = '700 11px "Courier New", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let a = 0; a < 24; a++) {
+          const ang = (a / 24) * TAU;
+          const [wx, wy] = pt(ang, rr);
+          ctx.fillText(a % 2 === 0 ? '~' : '≈', wx, wy);
+        }
+        ctx.restore();
+      } else if (isNeonGlowTrack) {
+        ctx.strokeStyle = c;
+        ctx.shadowColor = c;
+        ctx.shadowBlur = 10;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let a = 0; a <= 96; a++) {
+          const ang = (a / 96) * TAU;
+          const wave = Math.sin(ang * 12 + t * 4) * 8 + Math.cos(ang * 4) * 4;
+          const rad = rr + wave;
+          const [wx, wy] = pt(ang, rad);
+          if (a === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+      } else {
+        ctx.strokeStyle = c;
+        ctx.globalAlpha = 0.38;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let a = 0; a <= 72; a++) {
+          const ang = a / 72 * TAU;
+          const rad = ring.wavy ? rr + Math.sin(ang * 7 + t * 1.5 * ring.dir!) * 5 : rr;
+          const [wx, wy] = pt(ang, rad);
+          if (a === 0) ctx.moveTo(wx, wy); else ctx.lineTo(wx, wy);
+        }
+        ctx.closePath();
+        ctx.stroke();
       }
-      ctx.closePath();
-      ctx.stroke();
       ctx.globalAlpha = 1;
 
       // Beads
@@ -184,9 +465,9 @@ export class Renderer {
         if (dd < 240 && dd > 1) { const m = (1 - dd / 240) * 12; bx += ddx / dd * m; by += ddy / dd * m; }
         ctx.save();
         ctx.translate(bx, by);
-        ctx.rotate(a + (ring.tilt || 0) + Math.PI / 2);
-        ctx.globalAlpha = i === 0 ? 0.95 : 0.7;
-        drawBead(ctx, ring.talea[i], i === 0 ? c : INK);
+        const activeLvlId = levelRegistry.getActiveLevelId();
+        const isNeonGlow = activeLvlId === 2 || this.pal.paper === '#0A0A16';
+        drawBead(ctx, ring.talea[i], i === 0 ? c : this.ink, isNeonGlow, activeLvlId);
         if (ring.flash[i] > 0.03) {
           ctx.strokeStyle = c;
           ctx.globalAlpha = ring.flash[i] * 0.8;
@@ -213,7 +494,9 @@ export class Renderer {
       ctx.translate(hx, hy);
       ctx.rotate(ha + (ring.tilt || 0));
       ctx.fillStyle = c; ctx.strokeStyle = c;
-      drawGlyph(ctx, o.energy || 0, 6 + ring.headPulse * 3.5);
+      const activeLvlId = levelRegistry.getActiveLevelId();
+      const isNeonGlow = activeLvlId === 2 || this.pal.paper === '#0A0A16';
+      drawGlyph(ctx, o.energy || 0, 6 + ring.headPulse * 3.5, isNeonGlow, activeLvlId);
       ctx.restore();
     }
     this.drawMechCore(o);
@@ -222,14 +505,14 @@ export class Renderer {
   drawProunBody(o: Mech, T: number, t: number, player: Player) {
     const ctx = this.ctx;
     const px = player.x - o.x, py = player.y - o.y;
-    ctx.strokeStyle = INK; ctx.globalAlpha = 0.07; ctx.lineWidth = 1;
+    ctx.strokeStyle = this.ink; ctx.globalAlpha = 0.07; ctx.lineWidth = 1;
     const ax = Math.cos(o.axis || 0), ay = Math.sin(o.axis || 0), L = o.outerR * 0.95;
     ctx.beginPath(); ctx.moveTo(-ax * L, -ay * L); ctx.lineTo(ax * L, ay * L); ctx.stroke();
     ctx.globalAlpha = 1;
 
     for (const fr of o.frames || []) {
       ctx.save(); ctx.translate(fr.bx, fr.by); ctx.rotate(fr.rot);
-      ctx.strokeStyle = INK; ctx.globalAlpha = 0.13; ctx.lineWidth = 1.4;
+      ctx.strokeStyle = this.ink; ctx.globalAlpha = 0.13; ctx.lineWidth = 1.4;
       ctx.strokeRect(-fr.w / 2, -fr.h / 2, fr.w, fr.h);
       ctx.restore();
     }
@@ -240,8 +523,8 @@ export class Renderer {
 
     const pv = 3.5 + o.corePulse * 3;
     ctx.beginPath(); ctx.arc(0, 0, pv, 0, TAU);
-    ctx.fillStyle = CREAM; ctx.fill();
-    ctx.lineWidth = 1.5; ctx.strokeStyle = INK; ctx.stroke();
+    ctx.fillStyle = this.cream; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = this.ink; ctx.stroke();
   }
 
   drawMech(o: Mech, T: number, t: number, player: Player, dominant: Mech | null) {
@@ -250,12 +533,14 @@ export class Renderer {
     ctx.translate(o.x, o.y);
     const c = ENERGY_COLOR[o.energy || 0];
 
-    ctx.strokeStyle = INK; ctx.lineWidth = 1;
-    ctx.globalAlpha = 0.05;
-    ctx.setLineDash([2, 7]);
-    ctx.beginPath(); ctx.arc(0, 0, o.R, 0, TAU); ctx.stroke();
-    ctx.globalAlpha = dominant === o ? 0.22 : 0.09;
     ctx.strokeStyle = c;
+    ctx.lineWidth = 1.4;
+    ctx.globalAlpha = dominant === o ? 0.35 : 0.18;
+    ctx.setLineDash([3, 6]);
+    ctx.beginPath(); ctx.arc(0, 0, o.R, 0, TAU); ctx.stroke();
+    ctx.globalAlpha = dominant === o ? 0.50 : 0.28;
+    ctx.strokeStyle = c;
+    ctx.lineWidth = 2.0;
     ctx.beginPath(); ctx.arc(0, 0, o.orbitR, 0, TAU); ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
@@ -294,9 +579,31 @@ export class Renderer {
 
     const activeLevelConfig = levelRegistry.getActiveConfig();
     const pal = activeLevelConfig.palette;
+    const isNeonGlow = activeLevelConfig.id === 2 || pal.paper === '#0A0A16';
 
     // 1. Screen-space paper/primitive background
-    if (activeLevelConfig.usePrimitives) {
+    if (activeLevelConfig.id === 4) {
+      ctx.fillStyle = '#04101A';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 240, 255, 0.08)';
+      ctx.font = '700 12px "Courier New", Consolas, monospace';
+      const bSet = ['o', 'O', '°', 'º', '˚', '(o)', '(O)', '°'];
+      const cols = Math.ceil(W / 24);
+      const rows = Math.ceil(H / 28);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if ((c + r) % 3 === 0) {
+            const bubbleChar = bSet[(c * 7 + r * 13 + Math.floor(t * 3)) % bSet.length];
+            const px = c * 24 + ((r * 11) % 18);
+            const py = (r * 28 - (t * 25) % (rows * 28) + H) % H;
+            ctx.fillText(bubbleChar, px, py);
+          }
+        }
+      }
+      ctx.restore();
+    } else if (activeLevelConfig.usePrimitives) {
       ctx.fillStyle = pal.paper;
       ctx.fillRect(0, 0, W, H);
     } else {
@@ -315,11 +622,43 @@ export class Renderer {
       }
     }
 
+    // 1b. Ambient Neon Backdrop Pulse & Synthwave Grid (when Neon Night Club theme is active)
+    if (isNeonGlow) {
+      const radGrad = ctx.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, Math.max(W, H) * 0.85);
+      radGrad.addColorStop(0, 'rgba(255, 0, 127, 0.32)');
+      radGrad.addColorStop(0.45, 'rgba(0, 240, 255, 0.18)');
+      radGrad.addColorStop(0.75, 'rgba(121, 40, 202, 0.12)');
+      radGrad.addColorStop(1, 'rgba(10, 10, 22, 0)');
+      ctx.fillStyle = radGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Perspective Cyber Synthwave Grid Floor Lines
+      ctx.save();
+      ctx.translate(W / 2 - camX, H / 2 - camY);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.14)';
+      ctx.lineWidth = 1.2;
+      const gStep = 90;
+      const gx0 = Math.floor((camX - W) / gStep) * gStep;
+      const gy0 = Math.floor((camY - H) / gStep) * gStep;
+      ctx.beginPath();
+      for (let x = gx0; x <= camX + W * 1.5; x += gStep) {
+        ctx.moveTo(x, camY - H * 1.5); ctx.lineTo(x, camY + H * 1.5);
+      }
+      for (let y = gy0; y <= camY + H * 1.5; y += gStep) {
+        ctx.moveTo(camX - W * 1.5, y); ctx.lineTo(camX + W * 1.5, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 2. Far architecture (parallax)
     ctx.save();
     ctx.translate(W / 2 - camX * FAR_FACTOR, H / 2 - camY * FAR_FACTOR);
-    ctx.strokeStyle = 'rgba(30,27,22,0.07)';
+    ctx.strokeStyle = isNeonGlow ? 'rgba(0, 240, 255, 0.35)' : 'rgba(30,27,22,0.07)';
+    if (isNeonGlow) {
+      ctx.shadowColor = '#00F0FF';
+      ctx.shadowBlur = 10;
+    }
     const fx0 = Math.floor((camX * FAR_FACTOR - W / 2) / FAR_CHUNK) - 1;
     const fx1 = Math.floor((camX * FAR_FACTOR + W / 2) / FAR_CHUNK) + 1;
     const fy0 = Math.floor((camY * FAR_FACTOR - H / 2) / FAR_CHUNK) - 1;
@@ -329,10 +668,13 @@ export class Renderer {
         const arr = farChunks.get(cx + ',' + cy) || [];
         for (const f of arr) {
           ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
-          drawFar(ctx, f.kind, f.size);
+          drawFar(ctx, f.kind, f.size, isNeonGlow);
           ctx.restore();
         }
       }
+    }
+    if (isNeonGlow) {
+      ctx.shadowBlur = 0;
     }
     ctx.restore();
 
@@ -462,7 +804,7 @@ export class Renderer {
           ctx.rotate(t * 1.5 + i);
           ctx.fillStyle = ENERGY_COLOR[i];
           ctx.strokeStyle = ENERGY_COLOR[i];
-          drawGlyph(ctx, i, s);
+          drawGlyph(ctx, i, s, isNeonGlow, activeLevelConfig.id);
           ctx.restore();
         }
 
@@ -478,7 +820,7 @@ export class Renderer {
     for (let cy = y0; cy <= y1; cy++)
       for (let cx = x0; cx <= x1; cx++) {
         const ch = chunks.get(cx + ',' + cy);
-        if (ch) for (const d of ch.decor) drawDecor(ctx, d);
+        if (ch) for (const d of ch.decor) drawDecor(ctx, d, isNeonGlow ? 'rgba(0, 240, 255, 0.55)' : undefined, activeLevelConfig.id);
       }
       
     for (let cy = y0; cy <= y1; cy++)
@@ -494,10 +836,17 @@ export class Renderer {
         if (!ch) continue;
         for (const o of ch.mechs) {
           const col = ENERGY_COLOR[o.energy || 0];
+          ctx.fillStyle = col; ctx.strokeStyle = col;
+          if (isNeonGlow) {
+            ctx.shadowColor = col;
+            ctx.shadowBlur = 10;
+          }
           const activeN = Math.round(o.parts.length * particleFrac);
+
           for (let pi = 0; pi < activeN; pi++) {
             const p = o.parts[pi];
             const fade = Math.min(1, p.life * 1.5);
+<<<<<<< HEAD
             const sz = p.size || 5;
             const rot = (p.rot || 0) + (p.rotSpeed || 0) * t;
 
@@ -534,12 +883,24 @@ export class Renderer {
             }
 
             ctx.globalAlpha = 0.3 * fade;
+=======
+            ctx.globalAlpha = 0.75 * fade;
+            if (activeLevelConfig.id === 3) {
+              ctx.beginPath(); ctx.ellipse(p.x, p.y, 3.8, 2.0, Math.PI / 4, 0, TAU); ctx.fill();
+            } else {
+              ctx.beginPath(); ctx.arc(p.x, p.y, 2.4, 0, TAU); ctx.fill();
+            }
+            ctx.globalAlpha = 0.28 * fade;
+>>>>>>> anna-vlady/feature/neon-night-club-level
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(0, 0);
             ctx.lineTo(-p.vx * 0.08, -p.vy * 0.08);
             ctx.stroke();
             ctx.restore();
+          }
+          if (isNeonGlow) {
+            ctx.shadowBlur = 0;
           }
         }
       }
@@ -616,6 +977,10 @@ export class Renderer {
       for (const orb of p.orbs) {
         if (!orb.target || orb.score < 0.03) continue;
         ctx.strokeStyle = ENERGY_COLOR[orb.energy];
+        if (isNeonGlow) {
+          ctx.shadowColor = ENERGY_COLOR[orb.energy];
+          ctx.shadowBlur = 14;
+        }
         ctx.globalAlpha = orb.score * 0.75;
         ctx.lineWidth = 1.6;
         ctx.setLineDash([7, 7]);
@@ -626,12 +991,17 @@ export class Renderer {
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
+        if (isNeonGlow) ctx.shadowBlur = 0;
       }
 
       // Trails
       for (const orb of p.orbs) {
         const n = orb.trail.length;
         ctx.strokeStyle = ENERGY_COLOR[orb.energy];
+        if (isNeonGlow) {
+          ctx.shadowColor = ENERGY_COLOR[orb.energy];
+          ctx.shadowBlur = 16;
+        }
         for (let j = 1; j < n; j++) {
           ctx.globalAlpha = (j / n) * 0.35;
           ctx.lineWidth = (j / n) * 3;
@@ -640,6 +1010,7 @@ export class Renderer {
           ctx.lineTo(orb.trail[j].x, orb.trail[j].y);
           ctx.stroke();
         }
+        if (isNeonGlow) ctx.shadowBlur = 0;
       }
       ctx.globalAlpha = 1;
 
@@ -647,6 +1018,10 @@ export class Renderer {
       if (slot.magnetTimer && slot.magnetTimer > 0) {
         ctx.save();
         ctx.strokeStyle = '#C99B3F';
+        if (isNeonGlow) {
+          ctx.shadowColor = '#FFE600';
+          ctx.shadowBlur = 20;
+        }
         ctx.lineWidth = 2.2;
         ctx.globalAlpha = 0.42 + Math.sin(t * 14) * 0.18;
         ctx.setLineDash([12, 8]);
@@ -658,9 +1033,13 @@ export class Renderer {
       }
 
       // 1. Breathing Outer Signature Color Aura (Radius ~24px / Diameter 48px)
-      const slotColor = slot.color || ENERGY_COLOR[(slot.num - 1) % 4];
+      const slotColor = this.energyColors[(slot.num - 1) % 4];
       const auraR = 22 + Math.sin(t * 3.5 + slot.num) * 3;
       ctx.save();
+      if (isNeonGlow) {
+        ctx.shadowColor = slotColor;
+        ctx.shadowBlur = 18;
+      }
       ctx.beginPath();
       ctx.arc(p.x, p.y, auraR, 0, TAU);
       ctx.fillStyle = slotColor;
@@ -681,41 +1060,104 @@ export class Renderer {
       }
 
       const pType = (slot.num - 1) % 4;
-      switch (pType) {
-        case 0: // Player 1: Red Winged Disc Emblem
+      if (activeLevelConfig.id === 3) {
+        ctx.fillStyle = slotColor;
+        ctx.strokeStyle = this.ink;
+        ctx.lineWidth = 2;
+        switch (pType) {
+          case 0: // Sakura Blossom Ship
+            ctx.beginPath();
+            for (let p = 0; p < 5; p++) {
+              const a = p * (TAU / 5);
+              const px = Math.cos(a) * 16, py = Math.sin(a) * 16;
+              ctx.arc(px * 0.6, py * 0.6, 9, 0, TAU);
+            }
+            ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU);
+            ctx.fillStyle = '#FAF0E6'; ctx.fill();
+            break;
+          case 1: // Fern Leaf Ship
+            ctx.beginPath();
+            ctx.moveTo(18, 0); ctx.quadraticCurveTo(0, -18, -14, -10);
+            ctx.lineTo(-6, 0); ctx.lineTo(-14, 10); ctx.quadraticCurveTo(0, 18, 18, 0);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(14, 0); ctx.stroke();
+            break;
+          case 2: // Sunflower Daisy Ship
+            ctx.beginPath();
+            for (let p = 0; p < 8; p++) {
+              const a = p * (TAU / 8);
+              const px = Math.cos(a) * 14, py = Math.sin(a) * 14;
+              ctx.arc(px * 0.6, py * 0.6, 6, 0, TAU);
+            }
+            ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.arc(0, 0, 7, 0, TAU);
+            ctx.fillStyle = '#3B593E'; ctx.fill();
+            break;
+          case 3: // Water Lily Lotus Ship
+          default:
+            for (let p = 0; p < 3; p++) {
+              const a = p * (TAU / 3) - Math.PI / 2;
+              const px = Math.cos(a) * 10, py = Math.sin(a) * 10;
+              ctx.beginPath(); ctx.arc(px, py, 11, 0, TAU); ctx.fill(); ctx.stroke();
+            }
+            ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU);
+            ctx.fillStyle = '#FAF0E6'; ctx.fill();
+            break;
+        }
+        ctx.restore();
+      } else if (activeLevelConfig.id === 4) {
+        ctx.fillStyle = slotColor;
+        ctx.font = '900 16px "Courier New", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const asciiFishShips = ['><(((º>', '>°))))彡', '><>', '<°)))><'];
+        ctx.fillText(asciiFishShips[pType], 0, 0);
+        ctx.restore();
+      } else if (activeLevelConfig.id === 5) {
+        ctx.fillStyle = slotColor;
+        ctx.font = '900 20px "Segoe UI Symbol", "Arial Unicode MS", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const unicodeShips = ['꧁༺▲༻꧂', '◈◈◆◈◈', '✦▲✦', '❖◈▲◈❖'];
+        ctx.fillText(unicodeShips[pType], 0, 0);
+        ctx.restore();
+      } else {
+        switch (pType) {
+          case 0: // Player 1: Primary Energy Winged Disc Emblem
           shadowAnd(ctx, () => {
             // Crosswing stabilizers
-            ctx.fillStyle = INK;
+            ctx.fillStyle = this.ink;
             ctx.fillRect(-18, -3, 36, 6);
             ctx.fillRect(-3, -18, 6, 36);
-            // Main Red Circle
+            // Main Energy Circle
             ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU);
-            ctx.fillStyle = '#D84234'; ctx.fill();
-            ctx.lineWidth = 2.5; ctx.strokeStyle = CREAM; ctx.stroke();
-            // White Core Dot
+            ctx.fillStyle = this.energyColors[0]; ctx.fill();
+            ctx.lineWidth = 2.5; ctx.strokeStyle = this.cream; ctx.stroke();
+            // Core Accent Dot
             ctx.beginPath(); ctx.arc(0, 0, 5, 0, TAU);
-            ctx.fillStyle = CREAM; ctx.fill();
+            ctx.fillStyle = this.cream; ctx.fill();
           });
           break;
 
-        case 1: // Player 2: Black Double Diamond Crystal Emblem
+        case 1: // Player 2: Secondary Energy Double Diamond Crystal Emblem
           shadowAnd(ctx, () => {
             ctx.save(); ctx.rotate(Math.PI / 4);
             // Outer Diamond Frame
-            ctx.strokeStyle = INK; ctx.lineWidth = 2.5;
+            ctx.strokeStyle = this.ink; ctx.lineWidth = 2.5;
             ctx.strokeRect(-16, -16, 32, 32);
-            // Inner Solid Black Diamond
-            ctx.fillStyle = '#2B2D31'; ctx.fillRect(-12, -12, 24, 24);
-            ctx.strokeStyle = CREAM; ctx.lineWidth = 2; ctx.strokeRect(-12, -12, 24, 24);
-            // Core White Accent
-            ctx.fillStyle = CREAM; ctx.fillRect(-4, -4, 8, 8);
+            // Inner Solid Energy Diamond
+            ctx.fillStyle = this.energyColors[1]; ctx.fillRect(-12, -12, 24, 24);
+            ctx.strokeStyle = this.cream; ctx.lineWidth = 2; ctx.strokeRect(-12, -12, 24, 24);
+            // Core Accent
+            ctx.fillStyle = this.cream; ctx.fillRect(-4, -4, 8, 8);
             ctx.restore();
           });
           break;
 
-        case 2: // Player 3: Gold Triple Chevron Arrowhead Emblem
+        case 2: // Player 3: Tertiary Energy Triple Chevron Arrowhead Emblem
           shadowAnd(ctx, () => {
-            ctx.fillStyle = '#C99B3F'; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+            ctx.fillStyle = this.energyColors[2]; ctx.strokeStyle = this.ink; ctx.lineWidth = 2;
             for (let step = 0; step < 3; step++) {
               const ox = step * 6 - 8;
               ctx.beginPath();
@@ -727,24 +1169,25 @@ export class Renderer {
               ctx.fill(); ctx.stroke();
             }
             ctx.beginPath(); ctx.arc(4, 0, 4, 0, TAU);
-            ctx.fillStyle = CREAM; ctx.fill();
+            ctx.fillStyle = this.cream; ctx.fill();
           });
           break;
 
-        case 3: // Player 4: Steel-Blue Cross-Grid Shield Emblem
+        case 3: // Player 4: Quaternary Energy Cross-Grid Shield Emblem
         default:
           shadowAnd(ctx, () => {
-            ctx.strokeStyle = INK; ctx.lineWidth = 2.5;
+            ctx.strokeStyle = this.ink; ctx.lineWidth = 2.5;
             ctx.beginPath(); ctx.arc(0, 0, 16, 0, TAU); ctx.stroke();
-            ctx.fillStyle = '#3F5666'; ctx.fillRect(-11, -11, 22, 22);
-            ctx.strokeStyle = CREAM; ctx.lineWidth = 2; ctx.strokeRect(-11, -11, 22, 22);
-            ctx.fillStyle = CREAM;
+            ctx.fillStyle = this.energyColors[3]; ctx.fillRect(-11, -11, 22, 22);
+            ctx.strokeStyle = this.cream; ctx.lineWidth = 2; ctx.strokeRect(-11, -11, 22, 22);
+            ctx.fillStyle = this.cream;
             ctx.fillRect(-8, -2, 16, 4);
             ctx.fillRect(-2, -8, 4, 16);
           });
           break;
+        }
+        ctx.restore();
       }
-      ctx.restore();
 
       // 3. High-Contrast Player Slot Badge (P1 / P2 / P3 / P4)
       ctx.save();
@@ -767,7 +1210,8 @@ export class Renderer {
 
       for (let i = 0; i < 4; i++) {
         if (sFlash[i] < 0.04) continue;
-        ctx.strokeStyle = ENERGY_COLOR[i];
+        const orbCol = this.energyColors[i];
+        ctx.strokeStyle = orbCol;
         ctx.globalAlpha = sFlash[i] * 0.6;
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -964,9 +1408,10 @@ export class Renderer {
         // Rotate internal glyph relative to motion axis
         ctx.rotate(orb.phase * 1.4 + i - moveAngle);
 
-        ctx.fillStyle = ENERGY_COLOR[i];
-        ctx.strokeStyle = ENERGY_COLOR[i];
-        drawGlyph(ctx, i, s);
+        const orbCol = this.energyColors[i];
+        ctx.fillStyle = orbCol;
+        ctx.strokeStyle = orbCol;
+        drawGlyph(ctx, i, s, isNeonGlow, activeLevelConfig.id);
         if (orb.score > 0.05) {
           ctx.globalAlpha = orb.score * 0.35;
           ctx.lineWidth = 1.5;
@@ -1081,12 +1526,15 @@ export class Renderer {
     const sc = (size / 2 - 8) / RANGE;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(242,235,217,0.82)';
-    ctx.strokeStyle = 'rgba(30,27,22,0.3)';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = this.pal.paper;
+    ctx.globalAlpha = 0.88;
     ctx.fillRect(x0, y0, size, size);
+    ctx.strokeStyle = this.pal.ink;
+    ctx.lineWidth = 1.5;
+    ctx.globalAlpha = 0.45;
     ctx.strokeRect(x0, y0, size, size);
-    ctx.fillStyle = 'rgba(30,27,22,0.5)';
+    ctx.fillStyle = this.pal.ink;
+    ctx.globalAlpha = 0.85;
     ctx.font = '700 9px "Segoe UI", sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('КАРТА', x0 + 9, y0 + 13);
@@ -1104,10 +1552,10 @@ export class Renderer {
           const mxp = cx + rx, myp = cy + ry;
           const rad = Math.max(1.3, Math.min(13, o.outerR * sc));
           ctx.globalAlpha = o === dominant ? 0.95 : 0.65;
-          ctx.fillStyle = ENERGY_COLOR[o.energy || 0];
+          ctx.fillStyle = this.energyColors[o.energy || 0];
           ctx.beginPath(); ctx.arc(mxp, myp, rad, 0, TAU); ctx.fill();
           if (o === dominant) {
-            ctx.globalAlpha = 0.5; ctx.strokeStyle = ENERGY_COLOR[o.energy || 0]; ctx.lineWidth = 1;
+            ctx.globalAlpha = 0.5; ctx.strokeStyle = this.energyColors[o.energy || 0]; ctx.lineWidth = 1;
             ctx.beginPath(); ctx.arc(mxp, myp, rad + 3, 0, TAU); ctx.stroke();
           }
         }
