@@ -102,15 +102,20 @@ export function HUD({ engine }: HUDProps) {
               {s.name}
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
-              {s.tanks.map((fill, i) => (
-                <div key={i} style={{ width: '8px', height: '36px', border: `1px solid ${s.color}`, position: 'relative', borderRadius: '1px' }}>
-                  <div style={{
-                    position: 'absolute', bottom: 1, left: 1, right: 1,
-                    height: `${(fill / 12) * 100}%`,
-                    backgroundColor: ['#BF3B2B', '#1E1B16', '#C99B3F', '#3F5666'][i]
-                  }} />
-                </div>
-              ))}
+              {s.tanks.map((fill, i) => {
+                const maxCap = (s as any).isOrbitMerged ? 24 : 12;
+                const clampedFrac = Math.max(0, Math.min(1, (fill || 0) / maxCap));
+                return (
+                  <div key={i} style={{ width: '8px', height: '36px', border: `1px solid ${s.color}`, position: 'relative', borderRadius: '1px', overflow: 'hidden' }}>
+                    <div style={{
+                      position: 'absolute', bottom: 0, left: 0, right: 0,
+                      height: `${clampedFrac * 100}%`,
+                      backgroundColor: ['#BF3B2B', '#1E1B16', '#C99B3F', '#3F5666'][i],
+                      transition: 'height 0.15s ease-out'
+                    }} />
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}

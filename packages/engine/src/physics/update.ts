@@ -181,7 +181,8 @@ export function updateEngine(engine: ProunEngine, dt: number) {
       if (orb.trail.length > 26) orb.trail.shift();
     }
 
-    for (let i = 0; i < 4; i++) slot.tanks[i] = Math.max(0, slot.tanks[i] - 0.04 * dt);
+    const maxCap = (slot as any).isOrbitMerged ? (MAXTANK * 2) : MAXTANK;
+    for (let i = 0; i < 4; i++) slot.tanks[i] = Math.max(0, Math.min(maxCap, slot.tanks[i] - 0.04 * dt));
     for (let i = 0; i < 4; i++) slot.collectFlash[i] *= Math.exp(-2.2 * dt);
   }
 
