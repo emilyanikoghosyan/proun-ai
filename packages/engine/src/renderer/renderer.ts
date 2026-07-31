@@ -1,17 +1,41 @@
 import { Mech, Voice } from '../world/types';
 import { Player, FxState } from '../physics/types';
 import { mixColor, clamp01 } from '../core/utils';
-import { ENERGY_COLOR, CREAM, RED, INK, PAPER_LIGHT, PAPER_DARK } from '../world/constants';
-import { SUMMIT_Y } from '../physics/constants';
+import { ENERGY_COLOR, CREAM, RED, INK, applyPalette } from '../world/constants';
+import { SUMMIT_Y, FLOOR_Y } from '../physics/constants';
 import { ringPos } from '../world/generator';
-import { shadowAnd, drawGlyph, drawBead, prounShape, drawDecor, drawFar } from './shapes';
-import { levelRegistry } from '../levels';
+import { shadowAnd, drawGlyph, drawGlyphFluid, drawFluidBody, drawBead, prounShape, drawDecor, drawFar } from './shapes';
+import { levelRegistry, paletteAt, bandField, invertPalette, ambientStepAt } from '../levels';
+import { FieldLayer, FieldBody, FIELD_MAX_BODIES } from './fieldLayer';
 
 
 const FAR_FACTOR = 0.35;
 const FAR_CHUNK = 1500;
 const CHUNK = 900;
 const TAU = Math.PI * 2;
+
+/** hex → [r,g,b] в 0…1 для шейдера. */
+function hexToRgb01(h: string): [number, number, number] {
+  const s = h.charAt(0) === '#' ? h.slice(1) : h;
+  const full = s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s;
+  const v = parseInt(full, 16);
+  return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+}
+
+/** hex + альфа → css rgba, для градиентов короны. */
+function rgbaHex(hex: string, a: number): string {
+  const s = hex.charAt(0) === '#' ? hex.slice(1) : hex;
+  const full = s.length === 3 ? s[0] + s[0] + s[1] + s[1] + s[2] + s[2] : s;
+  const v = parseInt(full, 16);
+  return 'rgba(' + ((v >> 16) & 255) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + a + ')';
+}
+
+/** Плавная ступень между двумя порогами — как smoothstep в GLSL. */
+function smoothstep01(a: number, b: number, x: number): number {
+  if (b <= a) return x >= b ? 1 : 0;
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+}
 
 export class Renderer {
   ctx: CanvasRenderingContext2D;
@@ -20,12 +44,26 @@ export class Renderer {
   DPR: number;
   grainPattern: CanvasPattern | null = null;
   post: HTMLCanvasElement;
+  field: FieldLayer | null = null;
+  /** переворот фигуры/фона, накопленный столкновениями */
+  fieldFlip = 0;
+  /** 0…1 — насколько близко «свой знак»; читается HUD-ом и отладчиком */
+  signPresence = 0;
+  /** цвет ступени высоты для короны знаков; null — короны нет */
+  signColour: string | null = null;
 
   constructor(public canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
     this.DPR = Math.min(window.devicePixelRatio || 1, 2);
     this.post = document.createElement('canvas');
     this.resize();
+  }
+
+  /** Ленивая инициализация WebGL-слоя: только для уровней с полем. */
+  private ensureField(): FieldLayer | null {
+    if (this.field) return this.field.failed ? null : this.field;
+    this.field = new FieldLayer(this.canvas);
+    return this.field.failed ? null : this.field;
   }
 
   resize(w?: number, h?: number) {
@@ -114,8 +152,31 @@ export class Renderer {
     ctx.rotate(o.coreRot);
     const sc = 1 + o.corePulse * 0.1;
     ctx.scale(sc, sc);
-    ctx.fillStyle = c; ctx.strokeStyle = c;
     const cs = o.coreSize;
+
+    /* Знак как затмение: свет идёт из-за ядра, а не из него.
+       Корона — единственное место на уровне, где цвет набирает полную
+       силу; ядро остаётся цветом фона и читается дырой в свечении.
+       Силуэт поля при этом не трогается вовсе — корона рисуется в 2D
+       поверх него. */
+    if (this.signColour) {
+      const R = cs * 2.4;
+      const g = ctx.createRadialGradient(0, 0, cs * 0.55, 0, 0, R);
+      g.addColorStop(0, rgbaHex(this.signColour, 0.95));
+      g.addColorStop(0.34, rgbaHex(this.signColour, 0.62));
+      g.addColorStop(0.70, rgbaHex(this.signColour, 0.16));
+      g.addColorStop(1, rgbaHex(this.signColour, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, R, 0, TAU);
+      ctx.fill();
+
+      // Ядро — чёрный силуэт на светлой бумаге, свет только вокруг него.
+      ctx.fillStyle = INK; ctx.strokeStyle = INK;
+    } else {
+      ctx.fillStyle = c; ctx.strokeStyle = c;
+    }
+
     switch (o.energy) {
       case 0:
         shadowAnd(ctx, () => ctx.fillRect(-cs / 2, -cs * 0.4, cs, cs * 0.8));
@@ -293,13 +354,104 @@ export class Renderer {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
 
     const activeLevelConfig = levelRegistry.getActiveConfig();
-    const pal = activeLevelConfig.palette;
+
+    // Высотные полосы: среда меняется по мере подъёма. Палитра берётся
+    // по текущей высоте камеры и применяется к живым привязкам до того,
+    // как хоть что-то нарисовано в этом кадре.
+    const altitudeM = (FLOOR_Y - camY) / 10;
+    let pal = activeLevelConfig.bands && activeLevelConfig.bands.length > 0
+      ? paletteAt(activeLevelConfig, altitudeM)
+      : activeLevelConfig.palette;
+
+    /* ──────────────────────────────────────────────────────────────
+       Близость к «своему знаку».
+       Каждый механизм несёт одну из четырёх энергий. Когда орбита
+       нацелена на крупный механизм своей энергии, мир выворачивается:
+       чем ближе и крупнее знак, тем сильнее инверсия.
+
+       orb.score уже сглажен физикой (экспоненциальный подход), так что
+       переход получается плавным без отдельной анимации.
+       ────────────────────────────────────────────────────────────── */
+    let presence = 0;
+    for (const s of activeSlots) {
+      const orbs = s.player && s.player.orbs;
+      if (!orbs) continue;
+      for (let i = 0; i < 4; i++) {
+        const ob: any = orbs[i];
+        if (!ob || !ob.target) continue;
+        // крупный знак весит больше мелкого; scale в мире ≈ 0.85…2.45
+        const size = clamp01(((ob.target.scale || 1) - 0.9) / 1.3);
+        presence = Math.max(presence, clamp01(ob.score || 0) * (0.45 + size * 0.55));
+      }
+    }
+    // Порог сдвинут вверх: далёкий знак не должен держать мир вывернутым.
+    presence = smoothstep01(0.42, 0.86, presence);
+    this.signPresence = presence;
+
+    /* На середине инверсии поле вырождается: mix(v, 1−v, 0.5) даёт
+       ровный серый, рисунок пропадает. Это ровно тот момент, когда
+       можно бесплатно поменять и 2D-палитру — подмена скрыта серым.
+       Иначе белые чернила «Осадка» легли бы на белую землю. */
+    if (presence >= 0.5) pal = invertPalette(pal);
+
+    if (activeLevelConfig.bands && activeLevelConfig.bands.length > 0) applyPalette(pal);
+
+    const fluid = activeLevelConfig.shapeLanguage === 'fluid';
 
     // 1. Screen-space paper/primitive background
-    if (activeLevelConfig.usePrimitives) {
+    //
+    // Поле расстояний заменяет бумагу: WebGL-слой рисуется под игровым
+    // холстом, а сам холст остаётся прозрачным. Тела поля — четыре
+    // энергии игроков и ближайшие механизмы, в экранных координатах.
+    const fieldCfg = bandField(activeLevelConfig, altitudeM);
+    const step = ambientStepAt(activeLevelConfig, altitudeM);
+    this.signColour = step ? step.hex : null;
+    const field = fieldCfg ? this.ensureField() : null;
+    if (field && fieldCfg) {
+      const bodies: FieldBody[] = [];
+      for (const s of activeSlots) {
+        const sp = s.player;
+        bodies.push({ x: W / 2 + (sp.x - camX), y: H / 2 + (sp.y - camY), r: 26 });
+        for (let i = 0; i < 4 && bodies.length < FIELD_MAX_BODIES; i++) {
+          const ob = sp.orbs && sp.orbs[i];
+          if (!ob) continue;
+          bodies.push({
+            x: W / 2 + (sp.x + ob.ox - camX),
+            y: H / 2 + (sp.y + ob.oy - camY),
+            r: 15 + (s.tanks[i] || 0) * 1.4
+          });
+        }
+      }
+      if (dominant && bodies.length < FIELD_MAX_BODIES) {
+        bodies.push({
+          x: W / 2 + (dominant.x - camX),
+          y: H / 2 + (dominant.y - camY),
+          r: Math.max(30, dominant.coreSize)
+        });
+      }
+      field.setVisible(true);
+      field.draw(bodies, {
+        k: fieldCfg.k,
+        threshold: fieldCfg.threshold,
+        edge: fieldCfg.edge,
+        /* Тело поля — плоский насыщенный цвет ступени, фон — бумага.
+           Край остаётся резким: цвет не светится, а лежит. */
+        lo: step ? hexToRgb01(step.hex) : [0, 0, 0],
+        hi: hexToRgb01(pal.paper),
+        // полоса задаёт базу, краш её переворачивает,
+        // близость к своему знаку выворачивает поверх обоих
+        invert: (() => {
+          const b = this.fieldFlip ? 1 - fieldCfg.invert : fieldCfg.invert;
+          return b + (1 - 2 * b) * presence;
+        })()
+      }, W, H);
+      ctx.clearRect(0, 0, W, H);
+    } else if (activeLevelConfig.usePrimitives) {
+      if (this.field) this.field.setVisible(false);
       ctx.fillStyle = pal.paper;
       ctx.fillRect(0, 0, W, H);
     } else {
+      if (this.field) this.field.setVisible(false);
       const altN = Math.max(-1, Math.min(1, camY / 7000));
       const bg = ctx.createLinearGradient(0, 0, 0, H);
       bg.addColorStop(0, mixColor(pal.paperLight, pal.paperDark, clamp01(0.5 + altN * 0.5 - 0.18)));
@@ -776,6 +928,26 @@ export class Renderer {
         ctx.globalAlpha = 1;
       }
 
+      // Слитое тело: ядро и четыре энергии читаются как одна жидкая масса.
+      // Рисуется до глифов, поэтому энергии остаются различимы внутри неё.
+      if (fluid && activeLevelConfig.metaballs) {
+        const body: Array<{ x: number, y: number, r: number }> = [];
+        for (let i = 0; i < 4; i++) {
+          const ob = p.orbs[i];
+          body.push({
+            x: p.x + ob.ox,
+            y: p.y + ob.oy,
+            r: (9 + sTanks[i] * 0.5) * (1 + ob.score * 0.4) * 1.15
+          });
+        }
+        /* Плоскую форму держит не тень, а один увеличенный силуэт позади —
+           без размытия и без направления. Поэтому тело рисуется дважды:
+           сначала ореол по тем же кругам с прибавкой радиуса, потом само. */
+        const halo = body.map(b => ({ x: b.x, y: b.y, r: b.r + 7 }));
+        drawFluidBody(ctx, p.x, p.y, 22, halo, CREAM, CREAM, 0.30);
+        drawFluidBody(ctx, p.x, p.y, 15, body, slotColor, INK, 0.22);
+      }
+
       // Four energies (with Orbit Sequencer Mode when energy tanks have 3+ units)
       for (let i = 0; i < 4; i++) {
         const orb = p.orbs[i];
@@ -966,7 +1138,7 @@ export class Renderer {
 
         ctx.fillStyle = ENERGY_COLOR[i];
         ctx.strokeStyle = ENERGY_COLOR[i];
-        drawGlyph(ctx, i, s);
+        if (fluid) drawGlyphFluid(ctx, i, s); else drawGlyph(ctx, i, s);
         if (orb.score > 0.05) {
           ctx.globalAlpha = orb.score * 0.35;
           ctx.lineWidth = 1.5;

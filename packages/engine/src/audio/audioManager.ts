@@ -43,6 +43,9 @@ export class AudioManager {
   thrust: any = null;
   sus: Array<{ g: GainNode, o1: OscillatorNode, def: any }> = [];
   noiseBuf: AudioBuffer | null = null;
+  // Постоянные дроны, привязанные к ROOT: множитель = отношение к корню.
+  // Нужны, чтобы retune() мог перестроить их при смене уровня.
+  drones: Array<{ osc: OscillatorNode, mult: number }> = [];
 
   muted = false;
   uiObjVol = 1.0;
@@ -147,6 +150,15 @@ export class AudioManager {
 
     this.thrust = { lp: mvLp, amp: mvAmp, glide, glideG, trem, tremD, subAmp, subLp };
 
+    this.drones = [
+      { osc: b1, mult: 1 },
+      { osc: ped1, mult: 2 },
+      { osc: ped2, mult: 2 },
+      { osc: glide, mult: 3 },
+      { osc: pedSub1, mult: 1 },
+      { osc: pedSub2, mult: 1.5 }
+    ];
+
     const susDef = [
       { g: 0.075, type: 'triangle' as OscillatorType },
       { g: 0.120, type: 'sine' as OscillatorType },
@@ -171,6 +183,22 @@ export class AudioManager {
   resume() {
     if (this.ac && this.ac.state === 'suspended') {
       this.ac.resume().catch(() => {});
+    }
+  }
+
+  /**
+   * Перестраивает постоянные дроны и сустейн-голоса под текущие ROOT/MODES.
+   * Осцилляторы создаются один раз в init(), поэтому при смене уровня на лету
+   * их нужно переинтонировать явно. Плавный переход за 0.35с, без щелчков.
+   */
+  retune() {
+    if (!this.ac) return;
+    const now = this.ac.currentTime;
+    for (const d of this.drones) {
+      d.osc.frequency.setTargetAtTime(ROOT * d.mult, now, 0.35);
+    }
+    for (let i = 0; i < this.sus.length; i++) {
+      this.sus[i].o1.frequency.setTargetAtTime(modeFreq(i, 0, OCT[i]), now, 0.35);
     }
   }
 

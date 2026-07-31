@@ -1,4 +1,5 @@
 export * from './levelConfig';
+export * from './bands';
 export * from './level1Config';
 export * from './level2Config';
 export * from './level3Config';

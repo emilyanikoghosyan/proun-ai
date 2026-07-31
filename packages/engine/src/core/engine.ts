@@ -8,8 +8,9 @@ import { modeFreq } from '../audio/utils';
 import { Renderer } from '../renderer/renderer';
 import { Mech, Voice, PlayerSlot, Shockwave, NetPlayer, FlyingBead } from '../world/types';
 import { MAXTANK, SPAWN, SINGLE_BOOST_DUR, RHYTHM_BOOST_DUR, RHYTHM_TOLERANCE } from '../physics/constants';
-import { OCT } from '../world/constants';
-import { levelRegistry, LevelConfig } from '../levels';
+import { OCT, ENERGY_COLOR, applyLevelConfig, setRoot } from '../world/constants';
+import { FLOOR_Y } from '../physics/constants';
+import { levelRegistry, LevelConfig, bandIndexAt } from '../levels';
 
 export interface EngineConfig {
   canvas: HTMLCanvasElement;
@@ -27,6 +28,8 @@ declare global {
       lastError: string | null;
       audioState: string;
       playerPos: { x: number; y: number };
+      /** 0…1 — близость «своего знака», выворачивающая мир */
+      signPresence?: number;
       logs: string[];
       log: (msg: string) => void;
     };
@@ -75,6 +78,7 @@ export class ProunEngine {
   won = false;
   t0 = 0;
   particleFrac = 0.7;
+  private _bandIdx = -1;
 
   lastT = 0;
   frameId = 0;
@@ -110,14 +114,25 @@ export class ProunEngine {
       } else if (params.has('room')) {
         this.roomPin = (params.get('room') || 'SLOT-1').toUpperCase();
       }
+
+      // ?level=5 — открыть сразу нужный уровень, не заходя в «Регуляторы».
+      // Ставится до создания слотов и первого кадра, поэтому цвета игроков
+      // и палитра берутся уже из выбранного уровня.
+      if (params.has('level')) {
+        const lv = parseInt(params.get('level') || '1', 10);
+        if (lv >= 1 && lv <= 5) levelRegistry.setActiveLevelId(lv);
+      }
     }
 
-    const slotColors = ['#BF3B2B', '#1E1B16', '#C99B3F', '#3F5666'];
+    // Палитра и лады активного уровня — до создания слотов, первого кадра
+    // и init() звука, чтобы цвета игроков брались из палитры уровня.
+    applyLevelConfig(levelRegistry.getActiveConfig());
+
     this.slots = [1, 2, 3, 4].map(num => ({
       slotId: `SLOT-${num}`,
       num,
       name: `Игрок ${num}`,
-      color: slotColors[num - 1],
+      color: ENERGY_COLOR[num - 1],
       active: num === 1,
       connected: false,
       player: createPlayer(),
@@ -219,6 +234,7 @@ export class ProunEngine {
             this.comboFlash = 2.2;
             this.fx.strobe = 0.55;
             this.fx.distort = 0.35;
+            this.flipField();
             this.tapHistory = [];
           }
           // Pattern B: PON - PON - PATA - PATA (Magnetism x2.7)
@@ -237,6 +253,7 @@ export class ProunEngine {
             this.comboFlash = 2.5;
             this.fx.strobe = 0.65;
             this.fx.distort = 0.40;
+            this.flipField();
             this.tapHistory = [];
           }
         }
@@ -312,11 +329,14 @@ export class ProunEngine {
       const dt = Math.min((now - (this.lastT || now)) / 1000, 0.05);
       this.lastT = now;
 
+      this.updateAltitudeBand();
+
       if (dbg) {
         dbg.loopCount++;
         dbg.fps = Math.round(1 / Math.max(dt, 0.001));
         dbg.audioState = this.audio.ac ? this.audio.ac.state : 'none';
         dbg.playerPos = { x: Math.round(this.player.x), y: Math.round(this.player.y) };
+        dbg.signPresence = this.renderer.signPresence;
       }
 
       if (this.fx.stutter > 0) {
@@ -383,9 +403,25 @@ export class ProunEngine {
     if (this.audio.isAudioOn() && this.audio.ac) this.audio.noiseBurst(this.audio.ac.currentTime, 0.05);
   }
 
+  /**
+   * Удар меняет фигуру и фон местами и оставляет их так.
+   *
+   * В чёрно-белом мире нет тона, который можно поменять, — единственное,
+   * что удар может изменить, это что считать фоном. Переворот стойкий,
+   * а не мигание: мир показывает чётность числа ударов.
+   *
+   * Вызывается из живых ударных событий (ритм-комбо) и из
+   * gestureCollision — та пока не вызывается нигде в проекте, но
+   * останется верной, если столкновения когда-нибудь подключат.
+   */
+  flipField() {
+    this.renderer.fieldFlip = this.renderer.fieldFlip ? 0 : 1;
+  }
+
   gestureCollision(o: Mech) {
     this.fx.strobe = 1; this.fx.distort = 1.2; this.fx.stutter = 0.055;
     this.fxShock(this.player.x, this.player.y, 40);
+    this.flipField();
     if (this.audio.isAudioOn() && this.audio.ac) {
       this.audio.duck(0.1, 0.07);
       const t = this.audio.ac.currentTime;
@@ -524,7 +560,34 @@ export class ProunEngine {
 
   setLevel(id: number): LevelConfig {
     const config = levelRegistry.setActiveLevelId(id);
+    applyLevelConfig(config);
+    // Цвета-опознаватели игроков следуют палитре уровня, иначе на тёмных
+    // уровнях второй игрок (канонический #1E1B16) практически не виден.
+    for (const s of this.slots) s.color = ENERGY_COLOR[s.num - 1];
+    // Пластика форм задаётся при генерации, поэтому мир пересобирается.
+    // Сид не трогаем — та же гора, другая среда.
+    this.world.clear();
+    this._bandIdx = -1;
+    this.audio.retune();
     return config;
+  }
+
+  /**
+   * Пересечение границы высотной полосы: мир перестраивается на новый
+   * корень. Проверяется покадрово, но срабатывает только на смене полосы.
+   */
+  private updateAltitudeBand() {
+    const cfg = levelRegistry.getActiveConfig();
+    if (!cfg.bands || cfg.bands.length === 0) return;
+    const altM = (FLOOR_Y - this.player.y) / 10;
+    const idx = bandIndexAt(cfg, altM);
+    if (idx === this._bandIdx) return;
+    this._bandIdx = idx;
+    const band = cfg.bands[idx];
+    if (band && typeof band.rootNote === 'number') {
+      setRoot(band.rootNote);
+      this.audio.retune();
+    }
   }
 
   setUsePrimitives(id: number, usePrimitives: boolean): void {

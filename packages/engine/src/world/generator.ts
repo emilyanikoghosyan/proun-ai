@@ -2,6 +2,8 @@ import { DUR_POOL, OCT, RING_RATIO } from './constants';
 import { SPAWN, FLOOR_Y, SUMMIT_Y } from '../physics/constants';
 import { hash2, mulberry32 } from '../core/utils';
 import { Voice, Mech, Particle, Chunk, FarDecor, Decor } from './types';
+import { levelRegistry } from '../levels/levelRegistry';
+import { prounChanceAt } from '../levels/bands';
 
 const CHUNK = 900;
 
@@ -82,7 +84,10 @@ export function spawnPart(o: Mech): Particle {
   const sp = 8 + Math.random() * 14;
   
   let shapeKind: 'circle' | 'rect' | 'bar' | 'ring' | 'suprematist' = 'circle';
-  if (o.archetype === 'proun') {
+  if (levelRegistry.getActiveConfig().shapeLanguage === 'fluid') {
+    // Текучая пластика: частицы всегда круглые, даже вокруг угловатых форм
+    shapeKind = Math.random() < 0.72 ? 'circle' : 'ring';
+  } else if (o.archetype === 'proun') {
     const kinds: Array<'rect' | 'bar' | 'suprematist'> = ['rect', 'bar', 'suprematist'];
     shapeKind = kinds[Math.floor(Math.random() * kinds.length)];
   } else {
@@ -236,7 +241,7 @@ function makeProun(o: Mech, rnd: () => number) {
   o.outerR = reach + 24;
 }
 
-export function makeMech(rnd: () => number, x: number, y: number): Mech {
+export function makeMech(rnd: () => number, x: number, y: number, prounChance = 0.45): Mech {
   let scale = 0.85 + Math.pow(rnd(), 1.8) * 1.6;
   if (rnd() < 0.12) scale += 0.6 + rnd() * 1.4;
   const o: Mech = {
@@ -254,7 +259,7 @@ export function makeMech(rnd: () => number, x: number, y: number): Mech {
     rings: [], frames: [], parts: [],
     orbitR: 0, R: 0, outerR: 0, partN: 0
   };
-  if (rnd() < 0.45) makeProun(o, rnd); else makeOrbital(o, rnd);
+  if (rnd() < prounChance) makeProun(o, rnd); else makeOrbital(o, rnd);
   o.orbitR = o.outerR * 0.8;
   o.R = o.outerR + 170 + rnd() * 70;
   o.partN = Math.min(14, Math.round((6 + rnd() * 6) * (0.8 + scale * 0.5)));
@@ -288,7 +293,10 @@ export class WorldGenerator {
       const mx = cx * CHUNK + (qx + 0.08 + rnd() * 0.34) * CHUNK;
       const my = cy * CHUNK + (qy + 0.08 + rnd() * 0.34) * CHUNK;
       if (Math.hypot(mx - SPAWN.x, my - SPAWN.y) > 650) {
-        c.mechs.push(makeMech(rnd, mx, my));
+        // Доля угловатых форм берётся по собственной высоте механизма,
+        // а не по высоте игрока — чанки соседних полос генерируются верно.
+        const altM = (FLOOR_Y - my) / 10;
+        c.mechs.push(makeMech(rnd, mx, my, prounChanceAt(levelRegistry.getActiveConfig(), altM)));
       }
     }
     const nd = Math.round((0.3 + rnd() * 1.8) * (0.35 + 0.65 * dens));
