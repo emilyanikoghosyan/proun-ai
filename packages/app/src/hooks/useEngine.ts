@@ -16,6 +16,11 @@ export function useEngine(canvasRef: React.RefObject<HTMLCanvasElement | null>) 
 
     engine.mount();
     engine.start();
+
+    // ?level=N — стартовать сразу с нужного уровня (для художников)
+    const lvl = Number(new URLSearchParams(window.location.search).get('level'));
+    if (lvl >= 1 && lvl <= 5) engine.setLevel(lvl);
+
     forceRender(x => x + 1);
 
     const onResize = () => {
